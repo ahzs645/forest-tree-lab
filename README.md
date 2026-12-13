@@ -30,6 +30,34 @@ The command checks the three manifests and imports the worker files and notices.
 
 The Worldgen trial requires a worker supporting `treePixels=100`. The trial changes the final mesh distance using projected tree height while retaining the earlier levels. The supplied site includes the modified worker and its patch under `licenses/`. Use `/?smallPreview` for reduced Worldgen sky and shadow resolution. Compare performance only at matching settings.
 
+## Compare shared geometry
+
+Turn on **Shared geometry** to render one native drawing and variant throughout the synthetic stand. The native pane reads the normalized mesh from the model bank. Each worker confirms the drawing's SHA-256 before the viewer labels its work as shared. Look for `stats.sharedModel` in an exported run. The switch is available in the supplied viewer and in builds with the lab adapters installed.
+
+To install the adapters, import the supplied viewer with `npm run workers -- /path/to/unpacked-site`. To build them from a PGMaps checkout that has its workers and dependencies installed, run these commands in Forest Tree Lab.
+
+```sh
+npm run bank
+npm run workers -- ../PGMaps
+npm run connect -- ../PGMaps
+npm run dev
+```
+
+The adapter build uses the installed Vite configurations and transforms only the lab build. It leaves the engine repositories and their normal worker files intact. Re-importing ordinary workers removes older adapters so a changed worker cannot silently reuse them.
+
+| Renderer      | How it uses a shared drawing                                                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PGMaps        | Restores the original indexed mesh and bakes the native 8- or 16-view card.                                                                                                                                              |
+| Worldgen      | Uses the same geometry for all three mesh distances to isolate the transition to its own baked impostor. Keeps its own weather and lighting.                                                                             |
+| Nanite        | Converts wood and sprays into a cluster hierarchy. Sends dimensions through the basic stem table to avoid replacing the mesh with an envelope. The probe requires all 495 stems on the mesh path.                        |
+| SmartImposter | Verifies that baking the bank inputs yields the installed worker's model-input hash. Uses the selected atlas slot. The supplied atlas has 29 primary and 9 second variants. Unsupported slots produce an explicit error. |
+
+The lab compares geometry while allowing renderer-specific materials, culling, wind and lighting. The shared bank uses native PGMaps drawings. TreeGen remains a separate botanical reference and export format. The adapters do not inject arbitrary TreeGen GLBs into production scenes.
+
+The adapter build also writes SmartImposter JSON overrides to `artifacts/smartimposter/`. If the baked atlas is out of date, set `PGMAPS_SMARTIMPOSTER_MODELS_DIR` to that absolute path while running `npm run engines:build -- --engine=smartimposter` in PGMaps, then import and connect again. Repeat after a model change.
+
+The worker adapters were tested against Worldgen `54c4419` with the projected LOD patch, Nanite `4164c73` and SmartImposter `1fd5b57`. Find exact commits in the worker manifests. Changes to upstream source hooks can require an adapter update.
+
 ## Generate assets
 
 ### Native model bank
@@ -68,8 +96,6 @@ This writes 975 presets, scientific names, drawing links and a local generator t
 3. Read `lod.json` for Y-up glTF bounds, triangles, percent-of-screen-height thresholds and hysteresis. Fetch only the appropriate mesh or atlas. The three GLBs are independently usable. A PGMaps importer must account for the Z-up native coordinate system.
 4. For the distant level, load `atlas.json`, `colour.rgba` and `surface.rgba`. The 5 × 5 upper-hemisphere views use 128 px tiles and bottom-left origin. Read the raw RGBA8 bytes directly. RGB stores square-root encoded colour with coverage in A. The surface channels encode octahedral normals in RG, depth in B and roughness in A. Account for coverage in both maps as in TreeGen's `loadAtlas` and shaders. The preview PNGs omit the original alpha channel.
 
-The bank and tree packages are build inputs. Connecting a worker to these assets requires an adapter in that renderer. Importing workers into the viewer leaves their production model selection intact.
-
 ## Test and measure
 
 ```sh
@@ -87,9 +113,13 @@ npm run probe -- smartimposter --tiles
 npm run probe -- smartimposter --calibrate
 npm run probe -- worldgen --projected
 npm run probe -- nanite --calibrate
+npm run probe -- native --shared
+npm run probe -- smartimposter --shared --tiles
+npm run probe -- worldgen --shared --projected --calibrate
+npm run probe -- nanite --shared
 ```
 
-The tile probe adds and removes an eastern tile while the western tile stays resident. It checks three acknowledgements, a single scene load and localized pixel changes. Reports and PNGs go to `artifacts/runs/`. Set `PGMAPS_TREE_PROBE_OUT` for separate baselines, `TREE_LAB_URL` for a different host and `PGMAPS_CHROME_ARGS` for a JSON array of browser flags. Native sweep timing includes synchronous readback. Measure production frame rates separately on the target hardware.
+The tile probe adds and removes an eastern tile while the western tile stays resident. It checks three acknowledgements, a single scene load and localized pixel changes. Reports and PNGs go to `artifacts/runs/` for default workers and `artifacts/shared-runs/` for shared geometry. Set `PGMAPS_TREE_PROBE_OUT` for separate baselines, `TREE_LAB_URL` for a different host and `PGMAPS_CHROME_ARGS` for a JSON array of browser flags. Native sweep timing includes synchronous readback. Measure production frame rates separately on the target hardware.
 
 ## Maintain the source snapshot
 

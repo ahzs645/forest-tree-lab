@@ -19,7 +19,8 @@
     "treegen": "node --import tsx scripts/compile.mjs",
     "workers": "node scripts/workers.mjs",
     "sync:pgmaps": "node scripts/sync-pgmaps.mjs",
-    "bake": "node scripts/bake.mjs"
+    "bake": "node scripts/bake.mjs",
+    "connect": "node scripts/connect.mjs"
   },
   "dependencies": {
     "maplibre-gl": "6.18.0",

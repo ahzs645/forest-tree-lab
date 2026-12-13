@@ -1,3 +1,5 @@
+import type { ForestMesh } from './pgmaps/forest'
+import type { BankModel } from './bank'
 import {
   CONE_BASE_DIAMETER,
   drawingSpecies,
@@ -45,7 +47,9 @@ export function describe(drawing: TreeDrawingId) {
   }
 }
 export const drawings = TREE_DRAWING_IDS.map(describe)
-export function specimen(drawing: TreeDrawingId, variant: number, branchlets = false) {
+export function specimen(drawing: TreeDrawingId, variant: number, branchlets = false, shared = false) {
+  const model = selectedModel({ drawing, variant, shared })
+  if (model) return { ...describe(drawing), variant, branchlets: true, mesh: restoreMesh(model) }
   return { ...describe(drawing), variant, branchlets, mesh: bakedTreeMesh(drawing, variant, { branchlets }) }
 }
 export function linksFor(asset: ReturnType<typeof describe>, catalog: { name: string; botanicalName: string }[]) {
@@ -80,5 +84,35 @@ export function indexedMesh(drawing: TreeDrawingId, variant: number) {
     uvs: attributes.uvs && Array.from(attributes.uvs.value),
     indices: Array.from(indices.value),
     palette,
+  }
+}
+
+// Only the selected drawing stays resident. An earlier request cannot
+// overwrite a newer selection because the viewer installs it after its token check.
+let resident: BankModel | undefined
+export function installBankModel(model: BankModel) {
+  resident = model
+}
+export function selectedModel(s: { shared: boolean; drawing: TreeDrawingId; variant: number }) {
+  if (!s.shared) return undefined
+  if (!resident || resident.row.drawing !== s.drawing || resident.row.variant !== s.variant)
+    throw Error('Shared model has not loaded')
+  return resident
+}
+export function restoreMesh({ mesh }: BankModel): ForestMesh {
+  return {
+    attributes: {
+      positions: {
+        size: 3,
+        value: Float32Array.from(mesh.positions, (x, i) => (i % 3 === 2 ? x : x * CONE_BASE_DIAMETER)),
+      },
+      normals: {
+        size: 3,
+        value: Float32Array.from(mesh.normals, (x, i) => (i % 3 === 2 ? x : x / CONE_BASE_DIAMETER)),
+      },
+      bark: { size: 1, value: Float32Array.from(mesh.bark) },
+      uvs: { size: 2, value: Float32Array.from(mesh.uvs) },
+    },
+    indices: { size: 1, value: Uint16Array.from(mesh.indices) },
   }
 }

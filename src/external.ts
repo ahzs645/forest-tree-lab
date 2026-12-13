@@ -1,8 +1,16 @@
+import { selectedModel } from './assets'
 import { startEngineWorker } from './pgmaps/engineChannel'
-import { sceneForEngine } from './pgmaps/sceneComponents'
+import { sceneForEngine, ACCEPTS_STAND_FIELDS } from './pgmaps/sceneComponents'
 import { packScene } from './pgmaps/scenePosting'
 import { withBase } from './url'
 import { fixture, type Settings } from './fixture'
+
+// Nanite otherwise draws dimensional envelopes for records with a crown base
+// or form. The shared mesh already contains that shape.
+export function workerScene(scene: ReturnType<typeof fixture>, caps: string[], id: string, shared: boolean) {
+  const negotiated = shared && id === 'nanite' ? caps.filter((c) => c !== ACCEPTS_STAND_FIELDS) : caps
+  return sceneForEngine(scene, negotiated)
+}
 
 export function external(
   box: HTMLElement,
@@ -17,7 +25,18 @@ export function external(
   if (id === 'worldgen' && s.projected) params.set('treePixels', '100')
   if (id === 'worldgen' && new URLSearchParams(location.search).has('smallPreview')) params.set('smallPreview', '1')
 
-  const engine = startEngineWorker(withBase('/engines/' + id + '/pgmaps-engine.js') + '?' + params, box, id)
+  const shared = selectedModel(s)?.row
+  let confirmed = false
+  if (shared) {
+    params.set('drawing', shared.drawing)
+    params.set('variant', String(shared.variant))
+    params.set('sha256', shared.sha256)
+  }
+  const engine = startEngineWorker(
+    withBase((shared ? '/shared/' : '/engines/') + id + '/pgmaps-engine.js') + '?' + params,
+    box,
+    id,
+  )
   let ready = false,
     failed = false,
     route = '',
@@ -40,8 +59,12 @@ export function external(
     if (pose) engine.channel.post({ type: 'pgmaps-camera', ...f.camera })
   }
   const stop = engine.channel.listen((raw) => {
-    const m = raw as { type: string; accepts?: string[]; message?: string; treePixels?: number }
+    const m = raw as { type: string; sha256?: string; accepts?: string[]; message?: string; treePixels?: number }
     if (failed) return
+    if (m.type === 'lab-model-used' && shared) {
+      confirmed = m.sha256 === shared.sha256
+      if (confirmed) stats({ sharedModel: shared })
+    }
     if (m.type === 'pgmaps-engine-error') {
       failed = true
       clearTimeout(timer)
@@ -49,10 +72,10 @@ export function external(
     }
     if (m.type === 'pgmaps-engine-hello') {
       caps = m.accepts ?? []
-      const adapted = sceneForEngine(scene, caps)
+      const adapted = workerScene(scene, caps, id, !!shared)
       const actual = adapted.trees.species[adapted.trees.data[3]]
       route = actual === scene.trees.species[scene.trees.data[3]] ? actual : actual + ' (species fallback)'
-      if (!adapted.trees.fields.includes('form') && scene.trees.data[10]) route += ' · mature fallback'
+      if (!shared && !adapted.trees.fields.includes('form') && scene.trees.data[10]) route += ' · mature fallback'
       if (caps.includes('packed-arrays')) {
         const p = packScene(adapted, { narrow: caps.includes('packed-arrays-v2') })
         engine.channel.post({ type: 'pgmaps-scene', scene: p.scene, key: p.key }, p.transfer)
@@ -60,6 +83,11 @@ export function external(
     }
     if (m.type === 'pgmaps-engine-ready') {
       clearTimeout(timer)
+      if (shared && !confirmed) {
+        failed = true
+        status('Worker failed to confirm the selected mesh.', false)
+        return
+      }
       ready = true
       firstFrameMs = performance.now() - start
       stats({ route, firstFrameMs, capabilities: caps })
@@ -68,11 +96,21 @@ export function external(
         route +
           ' · first frame ' +
           Math.round(firstFrameMs) +
-          ' ms · worker uses its own models and variant selection.',
+          (shared
+            ? ' ms · shared geometry · ' + shared.file
+            : ' ms · worker uses its own models and variant selection.'),
         true,
       )
     }
     if (m.type === 'pgmaps-engine-stats') {
+      if (shared && id === 'nanite') {
+        const rep = (raw as { representation?: { components: number; binnedTrees: number } }).representation
+        if (rep?.components !== 0 || rep.binnedTrees !== scene.trees.count) {
+          failed = true
+          status('Nanite failed to route every tree through the shared mesh.', false)
+          return
+        }
+      }
       stats({ ...m, route, firstFrameMs, capabilities: caps })
       if (id === 'worldgen' && last.projected && m.treePixels !== 100)
         status('Worker did not confirm projected LOD. Rebuild the trial worker.', false)

@@ -8,3 +8,5 @@ public/licenses/
 *.tsbuildinfo
 .env*
 .DS_Store
+
+public/shared/

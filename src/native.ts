@@ -54,11 +54,11 @@ export function native(canvas: HTMLCanvasElement) {
     const t = performance.now()
     const scene = fixture(s),
       [x, y, z] = scene.camera.position
-    const id = [s.drawing, s.variant, s.branchlets, views].join('/')
+    const id = [s.drawing, s.variant, s.branchlets, s.shared, views].join('/')
     const rebuild = key !== id
     if (rebuild) {
       layer?.onRemove()
-      const asset = specimen(s.drawing, s.variant, s.branchlets)
+      const asset = specimen(s.drawing, s.variant, s.branchlets, s.shared)
       layer = createTreeLayer(
         'lab',
         views

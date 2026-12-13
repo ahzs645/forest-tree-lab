@@ -40,7 +40,19 @@ try {
     for (const name of ['worldgen-changes.txt', 'worldgen.patch'])
       if (existsSync(join(root, 'licenses', name))) await cp(join(root, 'licenses', name), join(licenses, name))
   }
+  // The lab-only adapters are bound to the imported worker generation.
+  const shared = !pgmaps && existsSync(join(root, 'shared/bank/index.json'))
+  if (shared) {
+    const bank = JSON.parse(await readFile(join(root, 'shared/bank/index.json'), 'utf8'))
+    const atlas = JSON.parse(await readFile(join(tmp, 'engines/smartimposter/engine-manifest.json'), 'utf8'))
+    if (bank.version !== 1 || !bank.smartModelHash || bank.smartModelHash !== atlas.modelHash)
+      throw Error('Shared models and SmartImposter atlas differ')
+    for (const id of engines) await access(join(root, 'shared', id, 'pgmaps-engine.js'))
+    await cp(join(root, 'shared'), join(tmp, 'shared'), { recursive: true })
+  }
   await mkdir('public', { recursive: true })
+  await rm('public/shared', { recursive: true, force: true })
+  if (shared) await rename(join(tmp, 'shared'), 'public/shared')
   for (const name of ['engines', 'licenses']) {
     await rm(join('public', name), { recursive: true, force: true })
     await rename(join(tmp, name), join('public', name))

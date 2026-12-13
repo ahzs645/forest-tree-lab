@@ -1,10 +1,5 @@
 import { describe } from './assets'
-import {
-  PACKAGE_SPECIES_IDS,
-  isBroadleaf,
-  mulberry32,
-  type TreeDrawingId,
-} from './pgmaps/forest'
+import { PACKAGE_SPECIES_IDS, isBroadleaf, mulberry32, type TreeDrawingId } from './pgmaps/forest'
 import { SCENE_TREE_FIELDS } from './pgmaps/sceneComponents'
 import type { ScenePackage } from './pgmaps/scenePackage'
 import { engineEnvironment, DEFAULT_ENGINE_ENVIRONMENT } from './pgmaps/externalRenderers'
@@ -16,6 +11,7 @@ export interface Settings {
   elevation: number
   hour: number
   stand: boolean
+  shared: boolean
   branchlets: boolean
   exposure: number
   projected: boolean
@@ -28,6 +24,7 @@ export const initial: Settings = {
   elevation: 0,
   hour: 13,
   stand: false,
+  shared: false,
   branchlets: false,
   exposure: 0,
   projected: false,

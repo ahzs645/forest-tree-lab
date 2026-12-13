@@ -6,7 +6,7 @@ import type { Settings } from './fixture'
 // Tilt the mesh around its centre for an orthographic reference. The camera
 // sits on +x. The baked depth stores the nearest surface in tree heights.
 export function depthTrial(s: Settings) {
-  const asset = specimen(s.drawing, s.variant, s.branchlets)
+  const asset = specimen(s.drawing, s.variant, s.branchlets, s.shared)
   const { mesh, drawing } = asset,
     scale = asset.crownRatio / CONE_BASE_DIAMETER
   const w = 58,

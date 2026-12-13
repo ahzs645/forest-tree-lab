@@ -4,7 +4,8 @@ import { chromium } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-const folder = process.env.PGMAPS_TREE_PROBE_OUT ?? 'artifacts/runs'
+const shared = process.argv.includes('--shared')
+const folder = process.env.PGMAPS_TREE_PROBE_OUT ?? (shared ? 'artifacts/shared-runs' : 'artifacts/runs')
 await mkdir(folder, { recursive: true })
 const engine = process.argv[2] ?? 'native'
 assert.ok(['native', 'treegen', 'worldgen', 'nanite', 'smartimposter'].includes(engine))
@@ -34,20 +35,41 @@ try {
   async function report(name) {
     const data = JSON.parse(await readFile(await download('report', name + '.json'), 'utf8'))
     assert.equal(data.mode, engine)
+    if (shared) {
+      assert.equal(data.stats.sharedModel?.file, 'pine-0.json')
+      assert.match(data.stats.sharedModel.sha256, /^[a-f0-9]{64}$/)
+    }
     assert.ok(data.metrics?.candidate > 1 && data.metrics?.candidate < 254, 'Missing or blank frame')
     return data
   }
   const mode = () => page.locator('nav [data-value=' + engine + ']').click()
   await page.waitForSelector('#scores strong')
+  if (shared) {
+    assert.ok(engine !== 'treegen', 'Use a renderer probe with --shared')
+    assert.ok(await page.locator('#shared').isVisible(), 'Build the shared workers with npm run connect first')
+    await page.locator('#shared').check()
+    await page.waitForSelector('#scores strong')
+  }
   assert.ok(
     await page.locator('nav [data-value=' + engine + ']').isEnabled(),
     'Enable ' + engine + ' before probing it. See README.md.',
   )
   if (engine === 'smartimposter' && process.argv.includes('--tiles')) {
     await click('far')
-    await tileProbe(page, JSON.parse(await readFile(await download('scene', 'stand.json'), 'utf8')), folder)
+    if (shared) await page.waitForSelector('#scores strong')
+    const sharedModel = shared
+      ? JSON.parse(await readFile(await download('report', 'tile-reference.json'), 'utf8')).stats.sharedModel
+      : null
+    if (shared) assert.equal(sharedModel.file, 'pine-0.json')
+    await tileProbe(
+      page,
+      JSON.parse(await readFile(await download('scene', 'stand.json'), 'utf8')),
+      folder,
+      sharedModel,
+    )
   } else if (worker) {
     await click('far')
+    if (shared) await page.waitForSelector('#scores strong')
     if (engine === 'worldgen' && process.argv.includes('--projected'))
       await page.locator('#projected').evaluate((e) => e.click())
     if (process.argv.includes('--calibrate')) await click('pin')
@@ -69,6 +91,11 @@ try {
     )
     const name = engine + (process.argv.includes('--projected') ? '-projected' : '') + '-stand'
     const data = await report(name)
+    if (shared && engine === 'nanite') {
+      assert.equal(data.stats.representation.components, 0)
+      assert.equal(data.stats.representation.binnedTrees, 495)
+      assert.ok(data.stats.clusters + data.stats.impostors > 0)
+    }
     if (process.argv.includes('--projected')) assert.equal(data.stats.treePixels, 100)
     assert.ok(data.stats.drawn > 0, 'Empty inventory')
     assert.equal(data.stats.detailed ?? data.stats.stems, 495)
@@ -108,6 +135,7 @@ try {
     await page.screenshot({ path: folder + '/lab.png', fullPage: true })
     for (const views of [8, 16]) {
       await page.locator('#views [data-value="' + views + '"]').click()
+      if (shared) await page.waitForSelector('#scores strong')
       const name = 'pine-' + views
       await click('sweep')
       await page.waitForFunction(() => !document.querySelector('#results').textContent.startsWith('Sampling'))
@@ -132,7 +160,9 @@ try {
     await click('blink')
     await click('unpin')
     await click('reset')
+    if (shared) await page.waitForSelector('#scores strong')
     await click('far')
+    if (shared) await page.waitForSelector('#scores strong')
     await click('canopy')
     await report('native-stand')
     await download('png', 'native-card-stand.png')

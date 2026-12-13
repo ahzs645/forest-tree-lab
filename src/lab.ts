@@ -1,4 +1,6 @@
-import { drawings, describe } from './assets'
+import { loadModel } from './bank'
+import { withBase } from './url'
+import { drawings, describe, installBankModel, selectedModel } from './assets'
 import { initial, fixture, type Settings } from './fixture'
 import { native } from './native'
 import { external } from './external'
@@ -25,6 +27,7 @@ if (setup.size) {
   el('setup').textContent =
     'Enable optional tabs with ' + [...setup].join(' and ') + '. Restart the server after setup.'
 }
+el('bankToggle').hidden = !__INTEGRATIONS__.includes('shared')
 const front = native(reference)
 reference.addEventListener('webglcontextlost', () => failure('Lost the reference context. Reload the lab.'))
 let s = { ...initial },
@@ -151,7 +154,7 @@ const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure'] as con
 function sync() {
   input('drawing').value = label()
   for (const field of controls) input(field).value = String(s[field])
-  for (const field of ['stand', 'projected', 'branchlets'] as const) input(field).checked = s[field]
+  for (const field of ['stand', 'projected', 'branchlets', 'shared'] as const) input(field).checked = s[field]
   for (const id of ['variant', 'views', 'modes'])
     setActive(id, id === 'variant' ? s.variant : id === 'views' ? views : mode)
 }
@@ -180,9 +183,11 @@ function updateLabels() {
   el('worldControls').hidden = mode !== 'worldgen'
   el('generator').hidden = mode !== 'treegen'
   el('target').textContent = mode === 'native' ? views + '-view card' : el('modes').querySelector('.on')!.textContent
-  el('source').textContent = pinned ? pinned.name : 'Native mesh'
+  el('source').textContent = pinned ? pinned.name : s.shared ? 'Shared mesh' : 'Native mesh'
   input('stand').disabled = mode === 'treegen'
-  input('branchlets').disabled = mode !== 'native'
+  input('branchlets').disabled = mode !== 'native' || s.shared
+  input('branchlets').checked = s.shared || s.branchlets
+  input('shared').disabled = mode === 'treegen'
   input('exposure').disabled = ['native', 'treegen'].includes(mode)
 }
 function redraw() {
@@ -195,10 +200,10 @@ function redraw() {
   }
   if (back) {
     const v = back.draw(s, views)
-    stats = { ...v, views }
+    stats = { ...v, views, sharedModel: selectedModel(s)?.row }
     el('timing').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
     status(
-      'PGMaps tree layer · ' +
+      (s.shared ? 'Shared geometry · ' : 'PGMaps tree layer · ') +
         (v.rebuild ? 'includes CPU bake and upload' : 'warm draw with pixel readback') +
         ' · 440 × 440 px',
     )
@@ -266,6 +271,14 @@ async function mount() {
   el('timing').textContent = ''
   status('Preparing ' + mode + '…', false)
   const ticket = token
+  if (s.shared) {
+    const model = await loadModel(new URL(withBase('/shared/bank/'), location.href), s.drawing, s.variant)
+    if (ticket !== token) return
+    if (model.row.species !== describe(s.drawing).species) throw Error('Shared model species mismatch')
+    if (mode === 'smartimposter' && !model.row.smartId)
+      throw Error('SmartImposter has no atlas for this variant. Select Variant 1 or turn off Shared geometry.')
+    installBankModel(model)
+  }
   if (mode === 'native') {
     const canvas = surface()
     right.append(canvas)
@@ -325,7 +338,10 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-value]
     const v = b.dataset.value!
     if (b.parentElement!.id === 'modes') {
       mode = v
-      if (mode === 'treegen') s.stand = false
+      if (mode === 'treegen') {
+        s.stand = false
+        s.shared = false
+      }
       if (mode !== 'native') s.branchlets = false
     } else if (b.parentElement!.id === 'views') views = Number(v)
     else s.variant = Number(v)
@@ -336,7 +352,7 @@ for (const field of controls)
     s[field] = Number(input(field).value)
     refresh()
   }
-for (const k of ['stand', 'projected', 'branchlets'] as const)
+for (const k of ['stand', 'projected', 'branchlets', 'shared'] as const)
   input(k).onchange = () => {
     s[k] = input(k).checked
     start()
@@ -358,7 +374,7 @@ el('glb').onclick = async () => {
   }
 }
 el('reset').onclick = () => {
-  s = { ...initial }
+  s = { ...initial, shared: s.shared }
   views = 8
   unpin()
   start()
