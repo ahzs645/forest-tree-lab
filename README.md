@@ -2,7 +2,19 @@
 
 Compare tree rendering across PGMaps, Worldgen, Nanite and SmartImposter. Build species-labelled meshes and depth impostors for reuse by renderer teams. The native viewer and model bank run from this repository alone. The lab uses synthetic stands and a fixed solar date and site.
 
-## Start locally
+## Try all four renderers
+
+Download `Forest-Tree-Lab-viewer.zip` from the [latest release](https://github.com/ahzs645/forest-tree-lab/releases/latest). Extract the archive and run this command in the folder containing `index.html`.
+
+```sh
+python3 -m http.server 4310 --bind 127.0.0.1
+```
+
+Open http://127.0.0.1:4310/ in a WebGPU browser. Enable **Shared geometry**, choose **Far stand** and switch between renderers. The viewer includes the workers, native model bank and optional TreeGen catalogue.
+
+The same release provides `Shared-tree-assets.zip` for reuse in other projects and `Renderer-checks.zip` for reviewing the comparison images and measurements. Use `SHA256SUMS` to verify the downloads.
+
+## Run from source
 
 Use Node 22.12 or newer and a WebGL2 browser.
 
