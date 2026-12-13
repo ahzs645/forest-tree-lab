@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Forest Tree Lab</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          width="32"
+          height="32"
+          viewBox="0 0 32 32"
+          fill="none"
+          stroke="#d9edac"
+          stroke-width="2"
+          stroke-linejoin="round"
+        >
+          <path d="M16 2 7 15h5L4 25h24l-8-10h5zM16 17v13" /></svg
+        ><b>Forest Tree Lab</b><span>Renderer studies</span>
+      </div>
+      <button id="report">Export run ↓</button>
+    </header>
+    <main>
+      <aside>
+        <h2>Specimen</h2>
+        <label>BC drawing<select id="drawing"></select></label>
+        <p id="identity"></p>
+        <div class="row" id="variant">
+          <button data-value="0" class="on">Variant 1</button><button data-value="1">Variant 2</button>
+        </div>
+        <label class="check"><input type="checkbox" id="stand" />495-tree stand</label>
+        <label class="check"><input type="checkbox" id="branchlets" />Fine forks · native pair</label>
+        <h2>Camera &amp; light</h2>
+        <label
+          >Distance <output></output><input id="distance" type="range" min="12" max="400" step="1" value="36"
+        /></label>
+        <label>Bearing <output></output><input id="azimuth" type="range" min="0" max="359" step="1" value="0" /></label>
+        <label
+          >Elevation <output></output><input id="elevation" type="range" min="0" max="85" step="1" value="0"
+        /></label>
+        <label>Site hour <output></output><input id="hour" type="range" min="6" max="20" value="13" /></label>
+        <label
+          >Worker exposure <output></output><input id="exposure" type="range" min="-1" max="2" step=".1" value="0"
+        /></label>
+        <div class="row"><button id="reset">Reset</button><button id="far">Far stand</button></div>
+      </aside>
+      <article>
+        <div class="heading">
+          <div>
+            <small>Comparison</small>
+            <h1 id="title"></h1>
+          </div>
+          <span id="sun"></span>
+        </div>
+        <nav id="modes">
+          <button data-value="native" class="on">PGMaps</button><button data-value="worldgen">Worldgen</button
+          ><button data-value="nanite">Nanite</button><button data-value="smartimposter">SmartImposter</button
+          ><button data-value="treegen">TreeGen assets</button>
+        </nav>
+        <p id="setup" hidden></p>
+        <div id="nativeControls" class="row">
+          <div id="views" class="row">
+            <button data-value="8" class="on">8 views</button><button data-value="16">16 views</button>
+          </div>
+          <button id="sweep">Sweep 24 bearings</button><button id="depth">Test depth</button>
+        </div>
+        <label class="check" id="worldControls" hidden
+          ><input id="projected" type="checkbox" />Trial · switch to impostors at 100 active pixels</label
+        >
+        <div id="generator" hidden>
+          <label
+            >TreeGen catalogue<input id="recipe" type="search" list="recipes" placeholder="Search 975 presets" /></label
+          ><datalist id="recipes"></datalist>
+          <label>Seed<input id="seed" type="number" min="0" max="999999" value="734" /></label>
+          <label
+            >Opacity <output></output><input id="opacity" type="range" min="0" max="1" step=".01" value=".6"
+          /></label>
+          <label
+            >Transmission <output></output><input id="transmission" type="range" min="0" max="2" step=".01" value="1"
+          /></label>
+          <label
+            >Bark roughness <output></output><input id="roughness" type="range" min="0" max="1" step=".01" value=".9"
+          /></label>
+          <button id="glb">Save GLB</button>
+        </div>
+        <div class="pair">
+          <figure>
+            <figcaption><b id="source">Native mesh</b><span id="cost"></span></figcaption>
+            <div class="stage"><canvas id="reference" width="440" height="440"></canvas></div>
+          </figure>
+          <figure>
+            <figcaption><b id="target">Native card</b><span id="timing"></span></figcaption>
+            <div class="stage" id="right"></div>
+          </figure>
+        </div>
+        <p role="status" id="status"></p>
+        <div class="row">
+          <button id="pin">Pin right as reference</button><button id="unpin" disabled>Use mesh</button
+          ><button id="measure">Measure patch</button><button id="canopy">Canopy strip</button
+          ><button id="apply" hidden>Try correction</button><button id="blink">Blink</button
+          ><button id="png">PNG ↓</button><button id="scene">Scene ↓</button>
+        </div>
+        <div id="scores"></div>
+        <p id="guidance">
+          Drag over the right view to compare a matching patch. Pin a worker to compare with another engine under the
+          same camera. All stands here are synthetic.
+        </p>
+        <pre id="results"></pre>
+      </article>
+    </main>
+    <script type="module" src="./src/lab.ts"></script>
+  </body>
+</html>

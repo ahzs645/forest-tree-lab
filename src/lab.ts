@@ -1,0 +1,533 @@
+import { drawings, describe } from './assets'
+import { initial, fixture, type Settings } from './fixture'
+import { native } from './native'
+import { external } from './external'
+import { compare, full } from './metrics'
+import { depthTrial } from './depth'
+import { load, preview, presetDefaults } from './generator.js'
+
+const el = (id: string) => document.getElementById(id)!
+const input = (id: string) => el(id) as HTMLInputElement
+const right = el('right'),
+  reference = el('reference') as HTMLCanvasElement
+declare const __INTEGRATIONS__: string[]
+const setup = new Set<string>()
+for (const button of document.querySelectorAll<HTMLButtonElement>('#modes button')) {
+  const id = button.dataset.value!
+  if (id === 'native' || __INTEGRATIONS__.includes(id)) continue
+  button.disabled = true
+  const step = id === 'treegen' ? 'npm run treegen' : 'npm run workers -- <folder>'
+  button.title = 'Enable with ' + step
+  setup.add(step)
+}
+if (setup.size) {
+  el('setup').hidden = false
+  el('setup').textContent =
+    'Enable optional tabs with ' + [...setup].join(' and ') + '. Restart the server after setup.'
+}
+const front = native(reference)
+reference.addEventListener('webglcontextlost', () => failure('Lost the reference context. Reload the lab.'))
+let s = { ...initial },
+  mode = 'native',
+  views = 8,
+  rect = { ...full }
+let back: ReturnType<typeof native> | undefined,
+  worker: ReturnType<typeof external> | undefined,
+  gen: ReturnType<typeof preview> | undefined
+let catalog: Awaited<ReturnType<typeof load>>,
+  token = 0,
+  available = false
+let pinned: { canvas: HTMLCanvasElement; mode: string; settings: Settings; name: string; stats: unknown } | undefined
+let measured: HTMLCanvasElement | undefined
+let metrics: ReturnType<typeof compare> | undefined,
+  stats: Record<string, unknown> = {},
+  run: unknown,
+  blink = 0,
+  box: HTMLDivElement | undefined
+const label = () => describe(s.drawing).label
+function status(msg: string, ok = true) {
+  available = ok
+  el('status').textContent = msg
+  el('status').className = ok ? '' : 'error'
+  for (const id of ['pin', 'measure', 'blink', 'glb', 'canopy', 'png']) (el(id) as HTMLButtonElement).disabled = !ok
+}
+function failure(e: unknown) {
+  status(String(e), false)
+}
+function save(name: string, data: unknown) {
+  const blob =
+    data instanceof Blob
+      ? data
+      : data instanceof ArrayBuffer
+        ? new Blob([data])
+        : new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+function surface() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 440
+  return canvas
+}
+function snapshot(canvas: HTMLCanvasElement) {
+  const c = surface(),
+    ctx = c.getContext('2d')!
+  ctx.drawImage(canvas, 0, 0, 440, 440)
+  const pixels = ctx.getImageData(0, 0, 440, 440).data
+  let varied = false
+  for (let i = 0; i < pixels.length; i += 4)
+    if (pixels[i] !== pixels[0] || pixels[i + 1] !== pixels[1] || pixels[i + 2] !== pixels[2]) {
+      varied = true
+      break
+    }
+  if (!varied) throw Error('Empty frame. Wait for the worker or check the camera.')
+  return { canvas: c, pixels }
+}
+function current() {
+  return right.querySelector('canvas')!
+}
+function measure() {
+  const l = snapshot(pinned?.canvas ?? reference),
+    r = snapshot(current())
+  const v = compare(l.pixels, r.pixels, 440, rect)
+  measured = r.canvas
+  metrics = v
+  el('apply').hidden = !worker || rect.w >= 1 || v.darkStops == null
+  const fields = [
+    ['Reference luma', v.reference.toFixed(1)],
+    ['Candidate luma', v.candidate.toFixed(1)],
+    ['Mean error', v.mae.toFixed(1)],
+  ]
+  if (mode === 'native' && !pinned && v.overlap != null)
+    fields.push(
+      ['Mask overlap', (v.overlap * 100).toFixed(1) + '%'],
+      ['Area error', v.areaError == null ? '—' : (v.areaError * 100).toFixed(1) + '%'],
+    )
+  else if (mode !== 'treegen' && rect.w < 1 && v.darkStops != null)
+    fields.push(
+      ['Darker quartile', v.darkReference + ' → ' + v.darkCandidate],
+      ['Trial correction', v.darkStops.toFixed(2) + ' stops'],
+    )
+  el('scores').replaceChildren(
+    ...fields.map(([label, value]) => {
+      const div = document.createElement('div'),
+        b = document.createElement('strong')
+      div.textContent = label
+      b.textContent = value
+      div.append(b)
+      return div
+    }),
+  )
+  return v
+}
+function attempt(fn: () => void) {
+  try {
+    fn()
+  } catch (e) {
+    el('results').textContent = String(e)
+  }
+}
+function stopBlink() {
+  clearInterval(blink)
+  blink = 0
+  el('blink').textContent = 'Blink'
+  el('swapped')?.remove()
+}
+function resetMetrics() {
+  stopBlink()
+  el('scores').replaceChildren()
+  el('results').textContent = ''
+  el('apply').hidden = true
+  measured = undefined
+  run = metrics = undefined
+}
+function setActive(id: string, value: unknown) {
+  for (const b of el(id).querySelectorAll('button')) b.classList.toggle('on', b.dataset.value === String(value))
+}
+const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure'] as const
+function sync() {
+  input('drawing').value = label()
+  for (const field of controls) input(field).value = String(s[field])
+  for (const field of ['stand', 'projected', 'branchlets'] as const) input(field).checked = s[field]
+  for (const id of ['variant', 'views', 'modes'])
+    setActive(id, id === 'variant' ? s.variant : id === 'views' ? views : mode)
+}
+function updateLabels() {
+  const scene = fixture(s)
+  const asset = describe(s.drawing)
+  el('title').textContent = asset.label
+  el('identity').textContent = asset.botanicalName ?? 'Alder and willow form'
+  el('sun').textContent =
+    '21 June · ' + s.hour + ':00 PDT · Sun ' + scene.environment!.sunPosition.elevationDegrees.toFixed(1) + '°'
+  for (const id of [...controls, 'roughness', 'transmission', 'opacity']) {
+    const node = input(id)
+    node.parentElement!.querySelector('output')!.textContent =
+      node.value +
+      (id === 'distance'
+        ? ' m'
+        : id === 'hour'
+          ? ':00'
+          : id === 'exposure'
+            ? ' EV'
+            : ['elevation', 'azimuth'].includes(id)
+              ? '°'
+              : '')
+  }
+  el('nativeControls').hidden = mode !== 'native'
+  el('worldControls').hidden = mode !== 'worldgen'
+  el('generator').hidden = mode !== 'treegen'
+  el('target').textContent = mode === 'native' ? views + '-view card' : el('modes').querySelector('.on')!.textContent
+  el('source').textContent = pinned ? pinned.name : 'Native mesh'
+  input('stand').disabled = mode === 'treegen'
+  input('branchlets').disabled = mode !== 'native'
+  input('exposure').disabled = ['native', 'treegen'].includes(mode)
+}
+function redraw() {
+  resetMetrics()
+  updateLabels()
+  const t = performance.now()
+  if (!pinned) {
+    const v = front.draw(s, 0)
+    el('cost').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
+  }
+  if (back) {
+    const v = back.draw(s, views)
+    stats = { ...v, views }
+    el('timing').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
+    status(
+      'PGMaps tree layer · ' +
+        (v.rebuild ? 'includes CPU bake and upload' : 'warm draw with pixel readback') +
+        ' · 440 × 440 px',
+    )
+    attempt(measure)
+  } else if (gen) {
+    const species = input('recipe').value
+    const asset = catalog.catalog.find((a: { name: string }) => a.name === species)
+    if (!asset) throw Error('Choose a TreeGen preset from the catalogue.')
+    const recipe = {
+      species,
+      seed: Number(input('seed').value),
+      detail: 'balanced',
+      resolution: 256,
+      ...(asset.leafOpacity != null
+        ? {
+            leafOpacity: +input('opacity').value,
+            transmission: +input('transmission').value,
+            roughness: +input('roughness').value,
+          }
+        : {}),
+    }
+    const triangles = gen.draw(recipe, s, fixture(s).environment!.sunPosition)
+    const link = catalog.native
+      .find((a: { drawing: string }) => a.drawing === s.drawing)
+      .references.find((a: { name: string }) => a.name === species)
+    stats = { triangles, recipe, revision: catalog.revision, match: link?.match ?? 'independent' }
+    el('timing').textContent = triangles.toLocaleString() + ' tris'
+    status(
+      [
+        asset.botanicalName || asset.kind,
+        link?.match === 'species' ? 'Same species' : link ? 'Spruce parent only' : 'Independent reference',
+        'fit to size',
+        Math.round(performance.now() - t) + ' ms',
+      ].join(' · '),
+    )
+  } else if (worker) worker.update(s)
+}
+function dispose() {
+  ++token
+  back?.dispose()
+  back = undefined
+  worker?.dispose()
+  worker = undefined
+  gen?.dispose()
+  gen = undefined
+  right.replaceChildren()
+  rect = { ...full }
+  box = undefined
+}
+function defaults() {
+  const spec = presetDefaults(input('recipe').value)
+  for (const k of ['transmission', 'roughness', 'opacity']) {
+    input(k).value = String(k === 'opacity' ? (spec.leafOpacity ?? 1) : (spec[k] ?? 1))
+    input(k).disabled = spec.leafOpacity == null
+  }
+}
+async function mount() {
+  dispose()
+  resetMetrics()
+  stats = {}
+  sync()
+  updateLabels()
+  delete el('timing').dataset.exposure
+  delete el('timing').dataset.frames
+  el('timing').textContent = ''
+  status('Preparing ' + mode + '…', false)
+  const ticket = token
+  if (mode === 'native') {
+    const canvas = surface()
+    right.append(canvas)
+    back = native(canvas)
+  } else if (mode === 'treegen') {
+    catalog ??= await load()
+    if (ticket !== token) return
+    if (!el('recipes').childElementCount)
+      for (const item of catalog.catalog) el('recipes').append(new Option(item.botanicalName || item.kind, item.name))
+    const match = catalog.native.find((a: { drawing: string }) => a.drawing === s.drawing).references[0]
+    input('recipe').value = match?.name ?? 'Lodgepole Pine'
+    defaults()
+    const canvas = surface()
+    right.append(canvas)
+    gen = preview(canvas)
+  } else {
+    worker = external(right, mode, s, status, (m) => {
+      stats = { ...stats, ...m }
+      if (m.drawn != null) {
+        el('timing').dataset.frames = 'true'
+        const sun = m.sun as { exposure?: number } | undefined
+        if (sun?.exposure != null) el('timing').dataset.exposure = String(sun.exposure)
+      }
+      el('timing').textContent =
+        m.samples != null ? m.samples + ' samples' : m.completedFps != null ? m.completedFps + ' completed fps' : ''
+    })
+  }
+  redraw()
+}
+function start() {
+  const task = mount(),
+    ticket = token
+  void task.catch((e) => {
+    if (ticket === token) failure(e)
+  })
+}
+function refresh() {
+  try {
+    redraw()
+  } catch (e) {
+    failure(e)
+  }
+}
+for (const a of drawings) el('drawing').append(new Option(a.label, a.label))
+input('drawing').onchange = () => {
+  const a = drawings.find((a) => a.label === input('drawing').value)
+  if (!a) {
+    sync()
+    return
+  }
+  s.drawing = a.drawing
+  s.distance = a.form === 'young' ? 15 : a.form === 'shrub' ? 12 : 36
+  start()
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-value]'))
+  b.onclick = () => {
+    const v = b.dataset.value!
+    if (b.parentElement!.id === 'modes') {
+      mode = v
+      if (mode === 'treegen') s.stand = false
+      if (mode !== 'native') s.branchlets = false
+    } else if (b.parentElement!.id === 'views') views = Number(v)
+    else s.variant = Number(v)
+    start()
+  }
+for (const field of controls)
+  input(field).oninput = () => {
+    s[field] = Number(input(field).value)
+    refresh()
+  }
+for (const k of ['stand', 'projected', 'branchlets'] as const)
+  input(k).onchange = () => {
+    s[k] = input(k).checked
+    start()
+  }
+for (const k of ['seed', 'recipe', 'transmission', 'opacity', 'roughness'])
+  input(k).onchange = () => {
+    try {
+      if (k === 'recipe') defaults()
+      refresh()
+    } catch (e) {
+      failure(e)
+    }
+  }
+el('glb').onclick = async () => {
+  try {
+    save('treegen.glb', await gen!.export())
+  } catch (e) {
+    failure(e)
+  }
+}
+el('reset').onclick = () => {
+  s = { ...initial }
+  views = 8
+  unpin()
+  start()
+}
+el('far').onclick = () => {
+  s.stand = mode !== 'treegen'
+  s.distance = 280
+  s.hour = 7
+  s.elevation = 0
+  s.azimuth = 0
+  start()
+}
+el('scene').onclick = () => save('lab-scene.json', fixture(s))
+el('report').onclick = () =>
+  save('tree-lab.json', {
+    settings: s,
+    mode,
+    stats,
+    metrics,
+    run,
+    rect,
+    environment: fixture(s).environment,
+    pinned: pinned && { ...pinned, canvas: undefined },
+  })
+el('apply').onclick = () => {
+  if (!worker || metrics?.darkStops == null) return
+  const control = input('exposure')
+  control.value = String(Math.round((s.exposure + metrics.darkStops) * 10) / 10)
+  control.dispatchEvent(new Event('input'))
+  el('results').textContent = 'Applied ' + control.value + ' EV. Measure again after the lighting settles.'
+}
+el('measure').onclick = () => attempt(measure)
+el('png').onclick = () =>
+  attempt(() => {
+    const canvas = measured ?? snapshot(current()).canvas
+    canvas.toBlob((blob) => {
+      if (blob) save(mode + '-' + s.drawing + '.png', blob)
+    })
+  })
+el('canopy').onclick = () =>
+  attempt(() => {
+    rect = { x: 0.28, y: 0.485, w: 0.44, h: 0.021 }
+    box?.remove()
+    box = document.createElement('div')
+    box.id = 'patch'
+    right.append(box)
+    drawBox()
+    measure()
+  })
+function drawBox() {
+  Object.assign(box!.style, {
+    left: rect.x * 100 + '%',
+    top: rect.y * 100 + '%',
+    width: rect.w * 100 + '%',
+    height: rect.h * 100 + '%',
+  })
+}
+el('pin').onclick = () =>
+  attempt(() => {
+    stopBlink()
+    const { canvas } = snapshot(current())
+    pinned = { canvas, mode, settings: { ...s }, name: 'Pinned · ' + el('target').textContent, stats }
+    canvas.id = 'held'
+    canvas.style.position = 'absolute'
+    canvas.style.inset = '0'
+    el('held')?.remove()
+    reference.parentElement!.append(canvas)
+    input('unpin').disabled = false
+    el('cost').textContent = label()
+    updateLabels()
+    measure()
+  })
+function unpin() {
+  pinned = undefined
+  el('held')?.remove()
+  input('unpin').disabled = true
+}
+el('unpin').onclick = () => {
+  unpin()
+  refresh()
+}
+el('blink').onclick = () =>
+  attempt(() => {
+    if (blink) {
+      stopBlink()
+      return
+    }
+    const { canvas } = snapshot(pinned?.canvas ?? reference)
+    canvas.id = 'swapped'
+    canvas.style.position = 'absolute'
+    canvas.style.inset = '0'
+    right.append(canvas)
+    blink = window.setInterval(() => {
+      canvas.hidden = !canvas.hidden
+    }, 480)
+    el('blink').textContent = 'Stop blink'
+  })
+function point(e: PointerEvent) {
+  const b = right.getBoundingClientRect()
+  const clamp = (v: number) => Math.max(0, Math.min(1, v))
+  return { x: clamp((e.clientX - b.left) / b.width), y: clamp((e.clientY - b.top) / b.height) }
+}
+right.onpointerdown = (e) => {
+  if (!available) return
+  const p = point(e)
+  right.setPointerCapture(e.pointerId)
+  box?.remove()
+  box = document.createElement('div')
+  box.id = 'patch'
+  right.append(box)
+  right.onpointermove = (ev) => {
+    const q = point(ev)
+    rect = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) }
+    drawBox()
+  }
+  right.onpointerup = (ev) => {
+    right.onpointermove?.call(right, ev)
+    right.onpointermove = null
+    if (rect.w < 0.01 || rect.h < 0.01) {
+      rect = { ...full }
+      box?.remove()
+    }
+    attempt(measure)
+  }
+}
+el('depth').onclick = () =>
+  attempt(() => {
+    run = depthTrial(s)
+    el('results').textContent =
+      'One tree · fixed +X bearing · flat vs depth-warped overlap\n' +
+      (run as ReturnType<typeof depthTrial>)
+        .map((r) => r.angle + '°    ' + (r.flat * 100).toFixed(1) + '%    ' + (r.depth * 100).toFixed(1) + '%')
+        .join('\n') +
+      '\nOne visible surface per pixel. Hidden branches remain unknown.'
+  })
+el('sweep').onclick = async () => {
+  try {
+    if (pinned || !back) {
+      el('results').textContent = 'Use the live mesh reference to sweep.'
+      return
+    }
+    const ticket = ++token,
+      rows = []
+    rect = { ...full }
+    box?.remove()
+    const state = { ...s }
+    for (let i = 0; i < 24; i++) {
+      if (ticket !== token || !back || pinned || controls.some((k) => s[k] !== state[k])) return
+      const pose = { ...state, azimuth: i * 15 }
+      const l = front.draw(pose, 0),
+        r = back.draw(pose, views)
+      const values = measure()
+      rows.push({ bearing: pose.azimuth, ...values, meshMs: l.ms, cardMs: r.ms })
+      el('results').textContent = 'Sampling ' + (i + 1) + ' / 24'
+      await new Promise(requestAnimationFrame)
+    }
+    if (ticket !== token) return
+    refresh()
+    run = rows
+    const worst = rows.reduce((a, b) => ((a.overlap ?? 1) < (b.overlap ?? 1) ? a : b))
+    el('results').textContent =
+      'Lowest overlap ' +
+      ((worst.overlap ?? 0) * 100).toFixed(1) +
+      '% at ' +
+      worst.bearing +
+      '° · 24 samples in Export run'
+  } catch (e) {
+    failure(e)
+  }
+}
+sync()
+start()

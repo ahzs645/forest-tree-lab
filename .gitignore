@@ -1,0 +1,10 @@
+node_modules/
+dist/
+artifacts/
+.cache/
+public/engines/
+public/treegen/
+public/licenses/
+*.tsbuildinfo
+.env*
+.DS_Store

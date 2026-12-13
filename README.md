@@ -1,0 +1,98 @@
+# Forest Tree Lab
+
+Compare tree rendering across PGMaps, Worldgen, Nanite and SmartImposter. Build species-labelled meshes and depth impostors for reuse by renderer teams. The native viewer and model bank run from this repository alone. The lab uses synthetic stands and a fixed solar date and site.
+
+## Start locally
+
+Use Node 22.12 or newer and a WebGL2 browser.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open http://127.0.0.1:4310/ and select a British Columbia drawing. Compare the mesh and card, switch from 8 to 16 views, or sweep 24 bearings. **Test depth** compares a flat side view with a single-depth reconstruction at five elevations. Hidden surfaces are unavailable to this test.
+
+Run `npm run build` to create a static site in `dist/`. Serve that directory at the HTTP root with `npm run preview`. Stop the dev server first. The build includes whichever optional integrations are present at build time. Generated assets, reports, workers and third-party source checkouts are excluded from Git.
+
+## Add renderer workers
+
+Use the extracted directory of a trusted Forest Tree Lab distribution with `engines/` and `licenses/`, or a PGMaps checkout with its dependencies and workers built. Choose one command.
+
+```sh
+npm run workers -- /path/to/unpacked-site
+npm run workers -- ../PGMaps
+```
+
+The command checks the three manifests and imports the worker files and notices. Restart the dev server or rebuild the site. For the source route, PGMaps builds workers with `npm run engines:build` from its root. WebGPU support is required for the worker tabs. One worker runs at a time. Each receives the same inventory and camera through the PGMaps protocol. It still chooses its own geometry, variants, sky and ground. Inspect species and age fallbacks in the status line.
+
+**Far stand** places 495 trees at a viewing distance of 280 m. Pin the right-hand native card as a reference, switch engines, then use **Canopy strip** or drag a patch covering corresponding crowns. Compare luma in the darker quartile and try a local exposure correction. The estimate depends on the view, sky coverage and tone mapping. Export a run to preserve the settings and telemetry.
+
+The Worldgen trial requires a worker supporting `treePixels=100`. The trial changes the final mesh distance using projected tree height while retaining the earlier levels. The supplied site includes the modified worker and its patch under `licenses/`. Use `/?smallPreview` for reduced Worldgen sky and shadow resolution. Compare performance only at matching settings.
+
+## Generate assets
+
+### Native model bank
+
+```sh
+npm run bank
+```
+
+Read `artifacts/native/index.json` to select among 29 drawings with two variants each. The v1 manifest records file sizes and SHA-256 digests. Scale normalized XY by crown width and Z by stem height. Transform normals by inverse scale and normalize. Meshes include bark weights, palette, UVs and triangle indices. The spray sheet uses RGBA8.
+
+### Optional TreeGen catalogue
+
+Build the clean, pinned [ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) revision with its own dependencies. Set `TREEGEN_DIR` to reuse an existing checkout.
+
+```sh
+git clone https://github.com/SamG-Coder/ProcThreeTree.git .cache/ProcThreeTree
+git -C .cache/ProcThreeTree checkout --detach be19d12153765c600ffa72443ca9ba1872bb1e0a
+npm ci --prefix .cache/ProcThreeTree
+npm run treegen
+```
+
+This writes 975 presets, scientific names, drawing links and a local generator to `public/treegen/`. Restart the viewer for the TreeGen tab. Keep the license files and field study notices with the catalogue. For browser exports and probes install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH` to an existing executable.
+
+| Command                                              | Output                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------ |
+| `npm run bake`                                       | Lodgepole pine, seed 734                                     |
+| `npm run bake -- --species "White Spruce" --seed 42` | One requested tree, also accepts a key such as `treegen/786` |
+| `npm run bake -- --references`                       | All 16 regional reference trees and a shared lookup index    |
+| `npm run treegen -- --glb`                           | Single-resolution regional GLBs in `artifacts/models/`       |
+| `npm run treegen -- --glb --conifers`                | 49 pine and 10 spruce GLBs in `artifacts/conifers/`          |
+
+## Consume a tree package
+
+1. Look up a drawing in `artifacts/packs/references-734.json`. The `species` relation matches scientific names. The `parent` relation identifies white and Engelmann spruce as references for the interior spruce complex. Form describes the PGMaps drawing. A botanical match alone cannot establish the generated tree's age.
+2. Resolve each package index relative to the lookup file. Read `version`, `key`, `revision`, `recipe` and the file digests. A single bake writes `artifacts/packs/<catalogue-id>/<seed>/index.json`. Keep the generator revision alongside the key when caching.
+3. Read `lod.json` for Y-up glTF bounds, triangles, percent-of-screen-height thresholds and hysteresis. Fetch only the appropriate mesh or atlas. The three GLBs are independently usable. A PGMaps importer must account for the Z-up native coordinate system.
+4. For the distant level, load `atlas.json`, `colour.rgba` and `surface.rgba`. The 5 × 5 upper-hemisphere views use 128 px tiles and bottom-left origin. Read the raw RGBA8 bytes directly. RGB stores square-root encoded colour with coverage in A. The surface channels encode octahedral normals in RG, depth in B and roughness in A. Account for coverage in both maps as in TreeGen's `loadAtlas` and shaders. The preview PNGs omit the original alpha channel.
+
+The bank and tree packages are build inputs. Connecting a worker to these assets requires an adapter in that renderer. Importing workers into the viewer leaves their production model selection intact.
+
+## Test and measure
+
+```sh
+npm test
+npm run typecheck
+npm run build
+```
+
+With the dev or preview site running, use a second terminal for visual checks. Run only the probes for installed integrations.
+
+```sh
+npm run probe
+npm run probe -- treegen
+npm run probe -- smartimposter --tiles
+npm run probe -- smartimposter --calibrate
+npm run probe -- worldgen --projected
+npm run probe -- nanite --calibrate
+```
+
+The tile probe adds and removes an eastern tile while the western tile stays resident. It checks three acknowledgements, a single scene load and localized pixel changes. Reports and PNGs go to `artifacts/runs/`. Set `PGMAPS_TREE_PROBE_OUT` for separate baselines, `TREE_LAB_URL` for a different host and `PGMAPS_CHROME_ARGS` for a JSON array of browser flags. Native sweep timing includes synchronous readback. Measure production frame rates separately on the target hardware.
+
+## Maintain the source snapshot
+
+`npm run sync:pgmaps -- /path/to/PGMaps` regenerates `src/pgmaps/` from the Git objects pinned in `scripts/sync-pgmaps.mjs`. This optional maintainer command overwrites the snapshot. Review changes to the protocol and drawing IDs before updating the pin. Run type checking, the tests, the bank build and the visual probes after an update.
+
+See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).

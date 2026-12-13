@@ -1,0 +1,118 @@
+import { describe } from './assets'
+import {
+  PACKAGE_SPECIES_IDS,
+  isBroadleaf,
+  mulberry32,
+  type TreeDrawingId,
+} from './pgmaps/forest'
+import { SCENE_TREE_FIELDS } from './pgmaps/sceneComponents'
+import type { ScenePackage } from './pgmaps/scenePackage'
+import { engineEnvironment, DEFAULT_ENGINE_ENVIRONMENT } from './pgmaps/externalRenderers'
+export interface Settings {
+  drawing: TreeDrawingId
+  variant: number
+  distance: number
+  azimuth: number
+  elevation: number
+  hour: number
+  stand: boolean
+  branchlets: boolean
+  exposure: number
+  projected: boolean
+}
+export const initial: Settings = {
+  drawing: 'pine',
+  variant: 0,
+  distance: 36,
+  azimuth: 0,
+  elevation: 0,
+  hour: 13,
+  stand: false,
+  branchlets: false,
+  exposure: 0,
+  projected: false,
+}
+export const station = { lng: -122.75, lat: 53.9, elevationMeters: 600 }
+export function fixture(s: Settings): ScenePackage {
+  const asset = describe(s.drawing),
+    h = asset.form === 'shrub' ? 3 : asset.form === 'young' ? 8 : 22
+  const d = s.distance,
+    a = (s.azimuth * Math.PI) / 180,
+    e = (s.elevation * Math.PI) / 180
+  const rng = mulberry32(734)
+  const data: number[] = [],
+    ids: string[] = []
+  const species = [...PACKAGE_SPECIES_IDS]
+  const idx = species.indexOf(asset.species)
+  const add = (x: number, y: number, height: number) => {
+    ids.push('lab-' + ids.length)
+    data.push(
+      x,
+      y,
+      600,
+      idx,
+      height,
+      asset.crownRatio * height,
+      0.5,
+      asset.crownBase,
+      0,
+      1,
+      asset.form === 'mature' ? 0 : asset.form === 'young' ? 1 : 2,
+      0,
+    )
+  }
+  add(0, 0, h)
+  if (s.stand) {
+    for (let j = 0; j < 15; j++)
+      for (let i = -16; i <= 16; i++) {
+        if (!i && !j) continue
+        add(i * 6 + rng() * 3, j * 6 + rng() * 3, h * (0.72 + 0.28 * rng()))
+      }
+  }
+  const now = new Date('2026-06-21T20:00:00Z')
+  const environment = engineEnvironment(
+    {
+      ...DEFAULT_ENGINE_ENVIRONMENT,
+      date: '2026-06-21',
+      time: String(s.hour).padStart(2, '0') + ':00',
+      timeZone: 'America/Vancouver',
+      exposureStops: s.exposure,
+    },
+    station,
+    now,
+  )
+  const size = 65 * 65
+  return {
+    format: 'pgmaps-forest-scene',
+    version: 1,
+    createdAt: now.toISOString(),
+    origin: station,
+    frame: 'local metres: x east, y north, z up; heights absolute',
+    terrain: {
+      west: -1024,
+      south: -1024,
+      spacing: 32,
+      columns: 65,
+      rows: 65,
+      heights: Array(size).fill(600),
+      canopy: Array(size).fill(0),
+      cover: Array(size).fill(0),
+    },
+    trees: { fields: SCENE_TREE_FIELDS, species, count: ids.length, data, ids },
+    species: Object.fromEntries(species.map((id) => [id, { ...describe(id), broadleaf: isBroadleaf(id) }])),
+    treeRadiusMeters: 600,
+    openings: [],
+    water: [],
+    roadScars: [],
+    debris: { fields: ['x', 'y', 'z', 'footprint'], count: 0, data: [] },
+    notes: ['Synthetic flat stand for renderer calibration only.'],
+    camera: {
+      position: [-d * Math.sin(a) * Math.cos(e), -d * Math.cos(a) * Math.cos(e), 600 + h / 2 + d * Math.sin(e)],
+      bearingDegrees: s.azimuth,
+      pitchDegrees: -s.elevation,
+      verticalFovDegrees: 40,
+      rollDegrees: 0,
+    },
+    environment,
+  }
+}

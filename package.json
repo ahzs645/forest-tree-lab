@@ -1,0 +1,39 @@
+{
+  "name": "forest-tree-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A standalone tree comparison viewer and versioned forest asset pipeline",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4310 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4310 --strictPort",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "probe": "node scripts/probe.mjs",
+    "bank": "node --import tsx scripts/bank.mjs",
+    "treegen": "node --import tsx scripts/compile.mjs",
+    "workers": "node scripts/workers.mjs",
+    "sync:pgmaps": "node scripts/sync-pgmaps.mjs",
+    "bake": "node scripts/bake.mjs"
+  },
+  "dependencies": {
+    "maplibre-gl": "6.18.0",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.11",
+    "@types/three": "0.186.0",
+    "fast-png": "6.4.0",
+    "fflate": "0.8.4",
+    "playwright": "1.58.2",
+    "prettier": "3.8.2",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "vite": "8.0.3"
+  }
+}
