@@ -21,8 +21,10 @@ try {
     page.setDefaultTimeout(1200000)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => {
-      if (m.type() === 'error' || /GPU(?:OutOfMemory|Validation|Internal)Error|WebGPU device lost/i.test(m.text()))
+      if (m.type() === 'error' || /GPU(?:OutOfMemory|Validation|Internal)Error|WebGPU device lost/i.test(m.text())) {
         errors.push(m.text().slice(0, 400))
+        console.error(errors.at(-1))
+      }
     })
     const el = (id) => page.locator('#' + id)
     const ready = async () => {
@@ -34,7 +36,7 @@ try {
       assert.ok(await page.locator('#scores strong').count(), await el('status').innerText())
     }
     const save = async (id, path) => {
-      const [file] = await Promise.all([page.waitForEvent('download'), el(id).click()])
+      const [file] = await Promise.all([page.waitForEvent('download'), el(id).evaluate((node) => node.click())])
       await file.saveAs(prefix + path)
       return readFile(prefix + path)
     }
@@ -46,6 +48,22 @@ try {
     await el('landscape').click()
     await ready()
     console.log(await el('habitat').innerText())
+    async function settled(canopyEV, groundEV, visibilityKm = 1000) {
+      if (engine !== 'smartimposter') return
+      await page.waitForFunction(
+        ([canopy, ground, visibility]) => {
+          const state = JSON.parse(document.getElementById('timing').dataset.lighting || '{}')
+          return (
+            state.samples === 16 &&
+            state.canopyEV === canopy &&
+            state.groundEV === ground &&
+            state.visibilityKm === visibility
+          )
+        },
+        [canopyEV, groundEV, visibilityKm],
+        { timeout: 420000 },
+      )
+    }
     if (worker) {
       await page.locator('nav [data-value=' + engine + ']').click()
       await page.waitForFunction(() =>
@@ -55,10 +73,11 @@ try {
       console.log(status, new Date().toISOString())
       assert.match(status, /first frame/)
       await page.waitForSelector('#timing[data-frames]', { state: 'attached' })
+      await settled(0, 0)
       await page.waitForTimeout(3500)
     }
     async function capture(suffix) {
-      await el('measure').click()
+      await el('measure').evaluate((node) => node.click())
       await ready()
       const r = JSON.parse(await save('report', suffix + '.json'))
       const image = decode(await save('png', suffix + '.png'))
@@ -104,8 +123,64 @@ try {
       'wood',
       scene.treated.count,
     )
+    if (worker) {
+      const base = scene.environment.forestLight
+      assert.ok(r.stats.capabilities.includes('forest-light-v1'))
+      assert.deepEqual(r.stats.forestLight, base)
+      assert.deepEqual(base.floor, { litter: 0x67523a, moss: 0x49582e, cut: 0x835f3d })
+      const adjust = async (canopyEV, groundEV, suffix) => {
+        await page.evaluate(
+          ([canopyEV, groundEV]) => {
+            for (const [name, v] of Object.entries({ canopyEV, groundEV })) {
+              const node = document.getElementById(name)
+              if (node.disabled) throw Error(name + ' disabled')
+              if (+node.value !== v) {
+                node.value = String(v)
+                node.dispatchEvent(new Event('input'))
+              }
+            }
+          },
+          [canopyEV, groundEV],
+        )
+        await settled(canopyEV, groundEV)
+        const deadline = Date.now() + 300000
+        do {
+          await page.waitForTimeout(4000)
+          const shot = await capture(suffix)
+          const light = shot.r.stats.forestLight
+          if (light?.canopyEV === canopyEV && light?.groundEV === groundEV) {
+            assert.deepEqual(light.floor, base.floor)
+            console.log(suffix, shot.r.metrics.candidate, new Date().toISOString())
+            return shot.image
+          }
+        } while (Date.now() < deadline)
+        throw Error('Worker did not confirm ' + suffix)
+      }
+      const canopy = await adjust(1, 0, '-canopy')
+      const ground = await adjust(0, 1, '-ground')
+      const reset = await adjust(0, 0, '-reset')
+      // Pixel classes should light up independently. Ignore small changes
+      // from temporal AA and moving foliage, including them in the noise floor.
+      const counts = { canopy: 0, ground: 0, both: 0, reset: 0 }
+      for (let i = 0; i < image.data.length; i += 4) {
+        const delta = (im) => [0, 1, 2].reduce((sum, j) => sum + im.data[i + j] - image.data[i + j], 0) / 3
+        const noise = Math.abs(delta(reset))
+        if (noise > 8) counts.reset++
+        const a = delta(canopy) > noise + 8,
+          b = delta(ground) > noise + 8
+        if (a && b) counts.both++
+        else if (a) counts.canopy++
+        else if (b) counts.ground++
+      }
+      console.log('Exposure response', counts)
+      await writeFile(prefix + '-lighting.json', JSON.stringify(counts, null, 2))
+      assert.ok(counts.canopy > 1000 && counts.ground > 1000)
+    }
     await el('visibility').selectOption('2')
-    if (worker) await page.waitForTimeout(14000)
+    if (worker) {
+      await settled(0, 0, 2)
+      await page.waitForTimeout(14000)
+    }
     let haze
     for (let attempt = 0; attempt < (worker ? 6 : 1); attempt++) {
       haze = await capture('-haze')

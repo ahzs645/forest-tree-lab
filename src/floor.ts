@@ -1,3 +1,4 @@
+import { bcFloor, glslSwatch } from './forestLight'
 // Native plot pass. The normal PGMaps tree shaders run unmodified into the
 // same depth buffer as the ground. Store a material tag in the spare alpha
 // channel so exposure never relies on colour or screen-space thresholds.
@@ -40,9 +41,9 @@ void main(){
     float gap=age<0.?0.:1.-mask.g/max(.01,mask.r);
     float cover=.46*noise(p*.17)+.29*noise(p*.63)+.17*noise(p*2.4)+.08*noise(p*8.);
     float humus=smoothstep(.28,.73,cover+.15*(1.-light));
-    vec3 litter=mix(vec3(.37,.285,.19),vec3(.56,.455,.285),cover);
-    vec3 floorColour=mix(litter,vec3(.285,.346,.182),humus*moss);
-    vec3 opening=mix(vec3(.51,.385,.25),vec3(.49,.515,.235),smoothstep(0.,14.,age));
+    vec3 litter=${glslSwatch(bcFloor.litter)}*(.85+.44*cover);
+    vec3 floorColour=mix(litter,${glslSwatch(bcFloor.moss)},humus*moss);
+    vec3 opening=mix(${glslSwatch(bcFloor.cut)},vec3(.49,.515,.235),smoothstep(0.,14.,age));
     base=mix(floorColour,opening,gap);
     float margin=smoothstep(50.,70.,max(abs(p.x),abs(p.y)));
     base=mix(base,vec3(.365,.395,.254),.66*margin);

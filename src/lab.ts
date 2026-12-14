@@ -207,6 +207,9 @@ function sync() {
   for (const id of ['variant', 'views', 'modes'])
     setActive(id, id === 'variant' ? s.variant : id === 'views' ? views : mode)
 }
+function supportsLight() {
+  return mode === 'native' || !!(stats.capabilities as string[] | undefined)?.includes('forest-light-v1')
+}
 function updateLabels() {
   const scene = fixture(s)
   const asset = describe(s.drawing)
@@ -239,17 +242,17 @@ function updateLabels() {
   input('floor').disabled = s.understorey || s.harvest || s.lidar || s.visibility > 0
   input('floor').checked = hasFloor(s)
   input('exposure').parentElement!.hidden = !!plot && mode === 'native'
-  for (const k of ['canopyEV', 'groundEV']) input(k).disabled = !hasFloor(s) || (mode !== 'native' && !!pinned)
-  el('lightNote').textContent =
-    mode !== 'native'
+  const linked = supportsLight()
+  for (const k of ['canopyEV', 'groundEV']) input(k).disabled = !hasFloor(s) || (!linked && pinned !== undefined)
+  el('lightNote').textContent = !hasFloor(s)
+    ? 'Enable the forest floor to adjust canopy and ground separately.'
+    : !linked
       ? pinned
-        ? 'Worker exposure and visibility affect the right pane. Unpin for native controls.'
-        : !hasFloor(s)
-          ? 'Enable the forest floor for separate exposure controls on the native reference. Worker exposure adjusts the right pane.'
-          : 'Canopy and ground adjust the native reference at left. Worker exposure adjusts the right pane. Visibility applies to both.'
-      : hasFloor(s)
-        ? 'Canopy and ground exposure adjust the right view independently.'
-        : 'Enable the forest floor to adjust canopy and ground separately.'
+        ? 'Unpin to adjust the native reference. This worker lacks separate lighting.'
+        : 'Only the native reference supports separate lighting with this worker.'
+      : mode === 'native' || pinned
+        ? 'Canopy and ground adjust the right view independently.'
+        : 'Canopy and ground adjust both views. Pin a reference to adjust only the right view. Worker exposure adjusts the entire right view.'
   el('landscape').textContent = s.harvest && s.lidar && s.understorey ? 'Clear layers' : 'Try all layers'
   if (hasFloor(s)) {
     const { inventory: v, wood: w, lidar } = habitatReport(scene, s)!
@@ -431,6 +434,7 @@ async function mount() {
   updateLabels()
   delete el('timing').dataset.exposure
   delete el('timing').dataset.frames
+  delete el('timing').dataset.lighting
   el('timing').textContent = ''
   status('Preparing ' + mode + '…', false)
   const ticket = token
@@ -467,19 +471,27 @@ async function mount() {
     gen = preview(canvas)
   } else {
     worker = external(right, mode, s, status, (m) => {
+      const linked = supportsLight()
       stats = { ...stats, ...m }
+      if (linked !== supportsLight()) updateLabels()
       if (m.routes) displayRoutes(m.routes as TreeRoutes)
       const geometry = m.representation as { components: number; binnedTrees: number } | undefined
       if (mode === 'nanite' && !s.shared && geometry) {
         el('provenance').textContent =
           'Nanite reports ' +
           geometry.components.toLocaleString() +
-          ' simplified crown shapes and ' +
+          (supportsLight() ? ' instanced branch crowns and ' : ' simplified crown shapes and ') +
           geometry.binnedTrees.toLocaleString() +
           ' mesh trees. These counts are independent of species substitutions.'
       }
       if (m.drawn != null) {
         el('timing').dataset.frames = 'true'
+        if (m.forestLight)
+          el('timing').dataset.lighting = JSON.stringify({
+            ...(m.forestLight as object),
+            samples: m.samples,
+            visibilityKm: m.visibilityKm,
+          })
         const sun = m.sun as { exposure?: number } | undefined
         if (sun?.exposure != null) el('timing').dataset.exposure = String(sun.exposure)
       }
@@ -643,7 +655,16 @@ el('report').onclick = () =>
     habitat: habitatReport(fixture(s), s),
     lighting: hasFloor(s)
       ? {
-          canopyAndGround: mode === 'native' ? 'native candidate' : pinned ? 'inactive' : 'native reference',
+          canopyAndGround:
+            mode === 'native'
+              ? 'native candidate'
+              : supportsLight()
+                ? pinned
+                  ? mode
+                  : 'native reference and ' + mode
+                : pinned
+                  ? 'inactive'
+                  : 'native reference',
           workerExposure: mode === 'native' ? 'inactive' : mode,
           visibilityKm: fixture(s).environment!.visibilityKm,
         }

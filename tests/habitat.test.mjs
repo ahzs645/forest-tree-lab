@@ -123,6 +123,10 @@ for (const plot of ['tabor', 'purden']) {
     assert.ok(!a.treated && !a.openings.length)
     const b = fixture(settings)
     const c = fixture({ ...settings, visibility: 2, canopyEV: 1, groundEV: -1 })
+    assert.equal(a.environment.forestLight, undefined)
+    const floor = { litter: 0x67523a, moss: 0x49582e, cut: 0x835f3d }
+    assert.deepEqual(b.environment.forestLight, { canopyEV: 0, groundEV: 0, floor })
+    assert.deepEqual(c.environment.forestLight, { canopyEV: 1, groundEV: -1, floor })
     assert.equal(c.environment.visibilityKm, 2)
     assert.equal(c.environment.look, 'photo')
     assert.deepEqual(b.trees, c.trees)

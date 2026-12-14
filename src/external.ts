@@ -6,7 +6,7 @@ import { packScene } from './pgmaps/scenePosting'
 import { withBase } from './url'
 import { fixture, type Settings } from './fixture'
 
-// Nanite otherwise draws dimensional envelopes for records with a crown base
+// Nanite otherwise draws parametric crowns for records with a crown base
 // or form. The shared mesh already contains that shape.
 export function workerScene(scene: ReturnType<typeof fixture>, caps: string[], id: string, shared: boolean) {
   const negotiated = shared && id === 'nanite' ? caps.filter((c) => c !== ACCEPTS_STAND_FIELDS) : caps
@@ -53,7 +53,12 @@ export function external(
   function update(next: Settings) {
     last = { ...next }
     if (!ready || failed) return
-    const light = sent.hour !== next.hour || sent.exposure !== next.exposure || sent.visibility !== next.visibility
+    const light =
+      sent.hour !== next.hour ||
+      sent.exposure !== next.exposure ||
+      sent.visibility !== next.visibility ||
+      sent.canopyEV !== next.canopyEV ||
+      sent.groundEV !== next.groundEV
     const pose = sent.azimuth !== next.azimuth || sent.elevation !== next.elevation || sent.distance !== next.distance
     if (!light && !pose) return
     sent = last

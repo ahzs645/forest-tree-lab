@@ -1,3 +1,4 @@
+import { bcFloor } from './forestLight'
 import { applyHabitat, landscapeDefaults, hasFloor } from './habitat'
 import { stands, densityTarget, mixedTrees, mixedId, type Plot } from './stands'
 import { describe } from './assets'
@@ -98,6 +99,8 @@ export function fixture(s: Settings): ScenePackage {
     station,
     now,
   )
+  if (s.plot && hasFloor(s))
+    Object.assign(environment, { forestLight: { canopyEV: s.canopyEV, groundEV: s.groundEV, floor: bcFloor } })
   const size = 65 * 65
   const scene: ScenePackage = {
     format: 'pgmaps-forest-scene',

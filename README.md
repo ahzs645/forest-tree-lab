@@ -4,6 +4,8 @@ Compare tree rendering across PGMaps, Worldgen, Nanite and SmartImposter. Build 
 
 ## Try all four renderers
 
+The v0.1.0 release supplies the original viewer and model bank. For the BC landscapes and independent lighting, build this branch with workers from the current PGMaps checkout. The [fixed-camera comparison](https://github.com/ahzs645/PGMaps/blob/main/docs/forestry-tree-lighting.md#bc-forest-floor-and-independent-lighting) shows the changes.
+
 Download `Forest-Tree-Lab-viewer.zip` from the [latest release](https://github.com/ahzs645/forest-tree-lab/releases/latest). Extract the archive and run this command in the folder containing `index.html`.
 
 ```sh
@@ -59,7 +61,7 @@ Select a mixed stand, then **Try all layers**. This enables three independent tr
 - **LiDAR canopy** omits simulated mature stems where the highest measured return in a 1 m square is below 4 m. This includes low vegetation. It scales remaining heights against the local 5 m square's 90th percentile, preserving some seeded variation. Crown width follows the square root of the height change. **Explore the LiDAR sample** shows the north-up measurements. The viewer uses the original flat ground, seeded positions and fixed sun. It does not locate individual trees or estimate field canopy closure. The Purden sample crosses a VRI boundary. Feature 15934143 occupies 59.3% and feature 15935138 occupies 40.7%. We hold the centre profile constant across the hectare to isolate the canopy effect.
 - **Shrubs & regeneration** adds seeded shrub patches and young spruce and Douglas-fir to the shared tree table. Tabor reports 10% shrub cover at 1 m and 5% herb cover. Purden lacks these measurements. Its trial uses 6% shrubs at 1 m and a 3% herb parameter. These targets control placement probabilities. The native ground adds illustrative moss and herb tufts. The shrub form uses the protocol's aspen placeholder. Inspect **species substitutions** to see which drawing labels reach each worker. Worker shading, meshes and ground treatments can differ.
 - **Harvest & windthrow** simulates a cut with an irregular edge, a retained island, stumps, short logs, windfalls and snags. It exports the opening, terrain cover and treated wood tables. The 2, 8 and 15 year options vary the native ground and, with understorey enabled, the regeneration. Wood stays fixed. These are hypothetical scenarios, with no claim of a historical harvest, predicted recovery or decay.
-- **Canopy** controls native tree-layer exposure, including shrubs and seedlings. **Ground** controls the soil, herbs and wood. The native pass tags surfaces in the depth-tested frame and applies gain in approximate display gamma. **Visibility** varies atmospheric haze using depth. The three stock workers receive visibility and overall **Worker exposure**. The native sliders affect the live reference beside them. Landscapes request photographic mode because Nanite starts haze at 8 km in its standard VIA mode. Clear uses the protocol's 1,000 km setting. In landscape mode a tree silhouette score is undefined against the solid floor.
+- **Canopy** controls native tree-layer exposure, including shrubs and seedlings. **Ground** controls the soil, herbs and wood. The native pass tags surfaces in the depth-tested frame and applies gain in approximate display gamma. **Visibility** varies atmospheric haze using depth. The three updated workers accept separate canopy and ground stops, shared floor colours and overall **Worker exposure**. Pin a frame to keep the left view fixed while changing the candidate. With older workers, check the note below the controls to see which pane responds. Landscapes request photographic mode because Nanite starts haze at 8 km in its standard VIA mode. Clear uses the protocol's 1,000 km setting. In landscape mode a tree silhouette score is undefined against the solid floor.
 
 With the viewer running, use the following probes. Append `tabor` or `purden` to limit a run to one site. The worker probes need the installed worker builds and WebGPU.
 
@@ -70,7 +72,7 @@ npm run probe:landscape -- nanite
 npm run probe:landscape -- smartimposter
 ```
 
-Each probe writes clear and 2 km frames, scene packages, route counts and measurements to `artifacts/landscapes/`. The native probe also compares the canopy and ground pixel sets, checks reset, and exports the layer sequence and a 15-year treatment. These probes verify scene delivery and a visible response. They cannot prove species accuracy or count every rendered piece of wood.
+Each probe writes neutral, canopy +1 EV, ground +1 EV, reset and 2 km frames, scene packages, route counts and measurements to `artifacts/landscapes/`. Worker exposure checks require `forest-light-v1`. They wait for the applied settings, including all 16 stationary SmartImposter samples, and compare each pixel against its reset drift. The native probe also compares the canopy and ground pixel sets, checks reset, and exports the layer sequence and a 15-year treatment. These probes verify scene delivery and a visible response. They cannot prove species accuracy or count every rendered piece of wood.
 
 ### Rebuild the canopy samples
 
@@ -131,7 +133,15 @@ The lab compares geometry while allowing renderer-specific materials, culling, w
 
 The adapter build also writes SmartImposter JSON overrides to `artifacts/smartimposter/`. If the baked atlas is out of date, set `PGMAPS_SMARTIMPOSTER_MODELS_DIR` to that absolute path while running `npm run engines:build -- --engine=smartimposter` in PGMaps, then import and connect again. Repeat after a model change.
 
-The worker adapters were tested against Worldgen `54c4419` with the projected LOD patch, Nanite `4164c73` and SmartImposter `1fd5b57`. Find exact commits in the worker manifests. Changes to upstream source hooks can require an adapter update.
+The worker adapters were tested against Worldgen `b56d57f`, Nanite `a9f99c5` and SmartImposter `9014477`. Find exact commits in the worker manifests. Changes to upstream source hooks can require an adapter update.
+
+## Comparing forest materials
+
+Choose a BC plot, then **Try all layers**. Each engine receives the same stand and 24-bit sRGB colours for litter (`#67523a`), moss (`#49582e`) and recent harvest (`#835f3d`). These are visual choices. Each material still uses the engine’s cover masks, variations, shadows and weather. The same albedo can look different in each renderer. The EV controls send gains before atmospheric haze. Level and exposure changes leave the trees and camera in place.
+
+Nanite draws measured stems with six families of instanced branch tiers and clumps. Its procedural shapes preserve live crown base, height, width and stem diameter. They are illustrative. A mixed stand above 2,500 component records uses lower detail. Generated stems without individual dimensions keep the binned mesh path.
+
+Run `node scripts/compare-landscapes.mjs BEFORE AFTER REPORT tabor` with two probe output directories to create a matched comparison, exposure sheet and measurements. The baseline must use the earlier landscape scene without the floor palette. Wait for 16 stationary samples in the baseline SmartImposter capture. The comparison checks the exported scene packages, camera, lighting and input inventory and rejects mismatched frames.
 
 ## Generate assets
 

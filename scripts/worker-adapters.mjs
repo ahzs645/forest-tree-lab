@@ -109,7 +109,7 @@ export function adapterPlugin(engine) {
           '/examples/pgmaps/trees.ts': nanite,
           '/examples/pgmaps-scene.ts': (code) =>
             code.replaceAll(
-              "topology:'instanced dimensional envelopes / binned ez-tree'",
+              /topology:'instanced (?:dimensional envelopes|branch crowns) \/ binned ez-tree'/g,
               "topology:'shared mesh / binned Nanite'",
             ),
         }
