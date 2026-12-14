@@ -19,6 +19,8 @@ export interface Settings extends LandscapeSettings {
   competition: boolean
   stand: boolean
   shared: boolean
+  trial: boolean
+  limitMips: boolean
   branchlets: boolean
   exposure: number
   projected: boolean
@@ -36,6 +38,8 @@ export const initial: Settings = {
   competition: false,
   stand: false,
   shared: false,
+  trial: false,
+  limitMips: false,
   branchlets: false,
   exposure: 0,
   projected: false,

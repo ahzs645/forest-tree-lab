@@ -8,6 +8,25 @@ export interface BankRow {
   sha256: string
   triangles: number
   smartId?: string
+  cards?: {
+    version: number
+    width: number
+    height: number
+    views: number
+    file: string
+    sha256: string
+    sourceSha256: string
+  }
+  reference?: {
+    key: string
+    revision: string
+    recipe: { species: string }
+    source: { triangles: number; sha256: string; file: string }
+    attachments: number
+    match: string
+    material: string
+    spraySha256: string
+  }
 }
 export interface BankMesh {
   positions: number[]
@@ -20,6 +39,7 @@ export interface BankMesh {
 export interface BankModel {
   row: BankRow
   mesh: BankMesh
+  cards?: Uint8ClampedArray
   spray: { width: number; height: number; sha256: string }
 }
 export function validateMesh(row: BankRow, mesh: BankMesh) {
@@ -48,7 +68,7 @@ export async function checkedBytes(url: URL, hash: string) {
   if (hash !== digest) throw Error('Shared asset checksum mismatch for ' + url.pathname)
   return bytes
 }
-export async function loadModel(base: URL, drawing: string, variant: number): Promise<BankModel> {
+export async function loadModel(base: URL, drawing: string, variant: number, withCards = false): Promise<BankModel> {
   const res = await fetch(new URL('index.json', base))
   if (!res.ok) throw Error('Missing shared asset bank')
   const index = await res.json()
@@ -58,5 +78,36 @@ export async function loadModel(base: URL, drawing: string, variant: number): Pr
   const bytes = await checkedBytes(new URL(row.file, base), row.sha256)
   const mesh: BankMesh = JSON.parse(new TextDecoder().decode(bytes))
   validateMesh(row, mesh)
-  return { row, mesh, spray: index.spray }
+  const model: BankModel = { row, mesh, spray: index.spray }
+  if (withCards) {
+    const c = row.cards
+    if (
+      !c ||
+      c.version !== 1 ||
+      c.width !== 58 ||
+      c.height !== 192 ||
+      c.views !== 16 ||
+      c.file !== c.sha256 + '.cards' ||
+      !/^[a-f0-9]{64}$/.test(c.sha256) ||
+      c.sourceSha256 !== row.sha256 ||
+      row.reference?.spraySha256 !== index.spray.sha256
+    )
+      throw Error('Stale or missing trial cards')
+    const data = await checkedBytes(new URL(c.file, base), c.sha256)
+    if (data.byteLength !== c.width * c.height * c.views * 8) throw Error('Incomplete trial cards')
+    model.cards = new Uint8ClampedArray(data)
+  }
+  return model
+}
+
+// Frame order on disk is [colour, normal/depth] per bearing. Eight views
+// select every second bearing of the same 16-view bake.
+export function compiledFrame(model: BankModel, views: number, i: number) {
+  const c = model.row.cards,
+    bytes = model.cards
+  if (!c || !bytes || ![8, 16].includes(views) || !Number.isInteger(i) || i < 0 || i >= views)
+    throw Error('Missing compiled frame')
+  const size = c.width * c.height * 4
+  const offset = 2 * size * i * (c.views / views)
+  return { colour: bytes.subarray(offset, offset + size), surface: bytes.subarray(offset + size, offset + 2 * size) }
 }

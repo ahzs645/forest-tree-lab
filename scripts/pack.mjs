@@ -50,6 +50,29 @@ export function assemble(files, asset, recipe, metadata) {
     atlas.recipe.species !== recipe.species
   )
     throw Error('Invalid LOD chain or mismatched species')
+  const frames = json('leaves.json')
+  if (frames.species !== recipe.species || frames.seed !== recipe.seed || frames.levels.length !== 3)
+    throw Error('Attachment recipe mismatch')
+  let prior
+  for (const [i, level] of frames.levels.entries()) {
+    const ids = new Set(level.leaves.map((l) => l.id))
+    if (
+      level.level !== plan.levels[i].level ||
+      level.factor !== plan.levels[i].factor ||
+      ids.size !== level.leaves.length ||
+      level.leaves.some(
+        (l) =>
+          !Number.isInteger(l.id) ||
+          (prior && !prior.has(l.id)) ||
+          l.size.length !== 2 ||
+          l.position.length !== 3 ||
+          l.quaternion.length !== 4 ||
+          ![...l.position, ...l.quaternion, ...l.size].every(Number.isFinite),
+      )
+    )
+      throw Error('Invalid leaf transforms for LOD ' + i)
+    prior = ids
+  }
   const inventory = []
   for (const file of Object.keys(files).sort()) {
     if (!/^[\w-]+\.(glb|json|png|rgba)$/.test(file)) throw Error('Unexpected bundle entry ' + file)
@@ -77,6 +100,7 @@ export function assemble(files, asset, recipe, metadata) {
     license: metadata.license,
     frame: 'glTF, Y up. See lod.json for bounds and percent-screen-height thresholds.',
     lod: 'lod.json',
+    attachments: 'leaves.json',
     atlas: 'atlas.json',
     files: inventory,
   }

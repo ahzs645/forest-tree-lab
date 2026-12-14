@@ -1,0 +1,8 @@
+{
+  "seeds": [734, 735],
+  "referenceDetail": 0.012,
+  "candidateDetails": [0.003, 0.005, 0.008],
+  "minOverlap": 0.75,
+  "meanOverlap": 0.8,
+  "maxAreaError": 0.12
+}

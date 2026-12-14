@@ -8,7 +8,7 @@ import { transitionScore } from './transition.mjs'
 export async function tileProbe(page, scene, folder, model = null) {
   const result = await page.evaluate(
     async ({ scene, model }) => {
-      const entry = (model ? '/shared/' : '/engines/') + 'smartimposter/pgmaps-engine.js'
+      const entry = (model?.reference ? '/trial/' : model ? '/shared/' : '/engines/') + 'smartimposter/pgmaps-engine.js'
       const worker = new Worker(entry + (model ? '?sha256=' + model.sha256 : ''), { type: 'module' })
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 280

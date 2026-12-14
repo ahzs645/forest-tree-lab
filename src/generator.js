@@ -1,9 +1,11 @@
+import { revision } from './treegen'
 import { withBase } from './url'
 export async function load() {
   const data = await fetch(withBase('/treegen/catalog.json'))
   if (!data.ok || !data.headers.get('Content-Type')?.includes('json'))
     throw Error('Build the optional TreeGen catalogue first.')
   const catalog = await data.json()
+  if (catalog.revision !== revision) throw Error('Recompile the pinned TreeGen catalogue.')
   if (!window.TreeGen)
     await new Promise((resolve, reject) => {
       const script = document.createElement('script')
@@ -12,6 +14,7 @@ export async function load() {
       script.onerror = () => reject(Error('Generator missing'))
       document.head.appendChild(script)
     })
+  if (window.TreeGen.revision !== revision) throw Error('Stale generator script. Rebuild and reload.')
   return catalog
 }
 export function preview(canvas) {
@@ -23,7 +26,8 @@ export function preview(canvas) {
   scene.background = new T.Color('#d9e3db')
   const sun = new T.DirectionalLight(0xfff2da, 3)
   scene.add(sun, new T.HemisphereLight(0xecf7ff, 0xb9af89, 1.5))
-  let tree,
+  let attached = false,
+    tree,
     key = ''
   function draw(recipe, s, light) {
     const next = JSON.stringify(recipe)
@@ -34,6 +38,7 @@ export function preview(canvas) {
         tree.dispose()
       }
       tree = fresh
+      attached = !!tree.stats.leaves && window.TreeGen.getLeafTransforms(tree).length > 0
       scene.add(tree)
       key = next
     }
@@ -58,7 +63,19 @@ export function preview(canvas) {
   }
   return {
     draw,
+    clear() {
+      if (tree) {
+        scene.remove(tree)
+        tree.dispose()
+        tree = undefined
+        key = ''
+        attached = false
+      }
+      renderer.render(scene, camera)
+    },
+    attached: () => attached,
     export: () => glb(tree),
+    leaves: () => window.TreeGen.leafDocument(tree, { profile: 'full', count: 3, system: 'depth' }),
     dispose() {
       tree?.dispose()
       renderer.dispose()

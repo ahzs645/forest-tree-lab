@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile, copyFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { coniferExport, revision as expected } from '../src/treegen.ts'
 import { drawings, linksFor } from '../src/assets.ts'
 import { chromium } from 'playwright'
 import { orderedGlb } from './glb.mjs'
@@ -13,18 +14,26 @@ const root = resolve(process.env.TREEGEN_DIR ?? '.cache/ProcThreeTree')
 const dest = resolve('public/treegen')
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 if (
-  revision !== 'be19d12153765c600ffa72443ca9ba1872bb1e0a' ||
+  revision !== expected ||
   execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root, encoding: 'utf8' }).trim()
 )
   throw Error('Use the clean TreeGen revision documented in README.md')
-const { assetCatalog, rules } = await import(pathToFileURL(join(root, 'src/index.js')))
+const { supportsAutumn } = await import(pathToFileURL(join(root, 'src/autumn.js')))
+const { assetCatalog, rules, nativeCountries, countrySource } = await import(pathToFileURL(join(root, 'src/index.js')))
 const { build } = createRequire(join(root, 'package.json'))('esbuild')
 await mkdir(dest, { recursive: true })
-const catalog = assetCatalog.map((a) => ({
-  ...a,
-  key: 'treegen/' + a.id,
-  leafOpacity: rules({ species: a.name }).leafOpacity,
-}))
+const catalog = assetCatalog.map((a) => {
+  const p = rules({ species: a.name })
+  return {
+    ...a,
+    key: 'treegen/' + a.id,
+    leafOpacity: p.leafOpacity,
+    nativeCountries: nativeCountries(a.botanicalName),
+    countrySource: countrySource(a.botanicalName),
+    woody: p.barkSource != null,
+    autumn: supportsAutumn(p) || a.name === 'Western Larch',
+  }
+})
 const native = drawings.map((a) => ({ ...a, references: linksFor(a, catalog) }))
 const metadata = { revision, license: 'MIT', source: 'https://github.com/SamG-Coder/ProcThreeTree', native, catalog }
 await copyFile(join(root, 'LICENSE'), join(dest, 'LICENSE-TreeGen'))
@@ -36,7 +45,18 @@ await build({
   absWorkingDir: root,
   stdin: {
     contents: `
-  export {createTree,rules,bakeImpostor} from './src/index.js'
+  export const revision = "${revision}"
+  import {leafDocument} from './editor/leaf-files.js'
+  import {zipSync,unzipSync,strToU8} from 'fflate'
+  import {lodBundle} from './editor/export.js'
+  export async function packageWithLeaves(renderer,tree,atlas,options) {
+    const files = unzipSync(await lodBundle(renderer,tree,atlas,options))
+    files['leaves.json']=strToU8(JSON.stringify(leafDocument(tree,options)))
+    return zipSync(files,{level:0})
+  }
+  export {leafDocument} from './editor/leaf-files.js'
+  export {forestGLB} from './editor/forest/export.js'
+  export {createTree,rules,bakeImpostor,createForestModel,getLeafTransforms} from './src/index.js'
   export {glb,lodBundle} from './editor/export.js'
   export * as THREE from 'three'
 `,
@@ -54,8 +74,8 @@ console.log(
   'recipes,',
   native.length,
   'drawings,',
-  catalog.filter((a) => a.leafOpacity === 0.6).length,
-  '60% opacity presets',
+  catalog.filter(coniferExport).length,
+  'pine and spruce exports including legacy presets',
 )
 if (process.argv.includes('--glb')) {
   const conifers = process.argv.includes('--conifers')
@@ -70,7 +90,7 @@ if (process.argv.includes('--glb')) {
     const names = all
       ? catalog.map((a) => a.name)
       : conifers
-        ? catalog.filter((a) => a.leafOpacity === 0.6 || a.botanicalName?.startsWith('Picea ')).map((a) => a.name)
+        ? catalog.filter(coniferExport).map((a) => a.name)
         : [...new Set(native.flatMap((a) => a.references.map((r) => r.name)))]
     for (const species of names) {
       const recipe = { species, seed: 734, detail: 'balanced', resolution: 256 }

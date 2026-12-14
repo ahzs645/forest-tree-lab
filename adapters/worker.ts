@@ -1,3 +1,5 @@
+import { isolateSpray } from './geometry'
+import { SPRAY_CELL_PIXELS } from '../src/pgmaps/treeSprays'
 import { loadModel, checkedBytes } from '../src/bank'
 export { splitMesh } from './geometry'
 
@@ -8,6 +10,7 @@ async function fetchShared() {
   if (model.row.sha256 !== q.get('sha256')) throw Error('Worker and viewer use different model banks')
   const { spray } = model
   const pixels = new Uint8Array(await checkedBytes(new URL('spray.rgba', base), spray.sha256))
+  if (model.row.reference) return { ...model, ...isolateSpray(model.mesh, { ...spray, pixels }, SPRAY_CELL_PIXELS) }
   return { ...model, spray: { width: spray.width, height: spray.height, pixels } }
 }
 let loaded: ReturnType<typeof fetchShared> | undefined

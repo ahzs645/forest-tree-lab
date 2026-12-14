@@ -38,6 +38,7 @@ function layers(code) {
   )
 }
 function materials(code) {
+  if (!code.includes('import { coverageMips,')) throw Error('Use the Worldgen worker with needle coverage support')
   return replaceOnce(
     code,
     "const sample = texture(getLeafTexture(p.leafShape === 'none' ? 'broad' : p.leafShape), uv())",
@@ -49,7 +50,20 @@ function materials(code) {
     m.alphaTest=0.45
     sheet.minFilter=LinearMipmapLinearFilter
     sheet.magFilter=LinearFilter
-    sheet.generateMipmaps=true
+    sheet.generateMipmaps=!spray.isolated
+    if(spray.isolated){
+      // 96 -> 48 -> 24 -> 12 -> 6 -> 3. Complete the odd last step
+      // with one area-averaged pixel, without crossing into other species.
+      const levels=coverageMips(sheet.image,spray.width,spray.height,m.alphaTest,3)
+      const last=levels.at(-1).data
+      const data=new Uint8Array(4)
+      for(let c=0;c<4;c++){
+        let sum=0
+        for(let i=c;i<last.length;i+=4)sum+=last[i]
+        data[c]=Math.round(sum*4/last.length)
+      }
+      sheet.mipmaps=[...levels,{width:1,height:1,data}]
+    }
     sheet.needsUpdate=true
     m.addEventListener('dispose',()=>sheet.dispose())
   }
@@ -102,6 +116,20 @@ export function adapterPlugin(engine) {
     engine === 'worldgen'
       ? {
           '/example/pgmaps-trees.ts': worldgen,
+          // Only the opt-in software preview changes offscreen resolution.
+          // The atmosphere, sun, foliage and output canvas stay identical.
+          '/example/pgmaps-environment.ts': (code) =>
+            replaceOnce(
+              replaceOnce(
+                code,
+                'sun.shadow.mapSize.set(4096, 4096)',
+                `const smallLabPreview = new URLSearchParams(self.location.search).has('smallPreview')
+                const shadowSize = smallLabPreview ? 512 : 4096
+                sun.shadow.mapSize.set(shadowSize, shadowSize)`,
+              ),
+              'new THREE.CubeRenderTarget(512,',
+              'new THREE.CubeRenderTarget(smallLabPreview ? 48 : 512,',
+            ),
           '/packages/trees/src/layers.ts': layers,
           '/packages/trees/src/materials.ts': materials,
         }

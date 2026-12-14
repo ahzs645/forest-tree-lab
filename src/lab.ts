@@ -1,3 +1,4 @@
+import { hasTrial, trialSpecies, revision, foliage, groundPlants, type Preset } from './treegen'
 import { showSample } from './canopyMap'
 import { habitatReport, hasFloor, landscapeDefaults, plotDrawings } from './habitat'
 import { loadModel, type BankModel } from './bank'
@@ -195,6 +196,9 @@ function setActive(id: string, value: unknown) {
 }
 const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure', 'canopyEV', 'groundEV'] as const
 function sync() {
+  input('trial').checked = s.trial
+  el('mipToggle').hidden = !!s.plot || mode !== 'native' || !(s.shared || s.branchlets)
+  input('limitMips').checked = s.limitMips
   input('drawing').value = describe(s.drawing).label
   input('plot').value = s.plot ?? ''
   input('adaptive').checked = s.adaptive
@@ -277,6 +281,19 @@ function updateLabels() {
         : []),
     ].join(' · ')
   }
+  el('trialToggle').hidden = !!plot || !__INTEGRATIONS__.includes('trial') || mode === 'treegen'
+  input('trial').disabled = !hasTrial(s.drawing, s.variant)
+  const compare = el('trialCompare') as HTMLAnchorElement
+  compare.hidden = !s.trial || el('trialToggle').hidden
+  if (!compare.hidden) compare.href = withBase('/trial/bank/' + s.drawing + '-' + s.variant + '.png')
+  el('trialNote').hidden = el('trialToggle').hidden || (!s.trial && !input('trial').disabled)
+  el('trialNote').textContent = s.trial
+    ? (s.drawing === 'shrub'
+        ? 'Common snowberry · illustrative'
+        : s.drawing === 'spruce'
+          ? 'White spruce · parent proxy for interior spruce'
+          : trialSpecies[s.drawing as keyof typeof trialSpecies]) + ' · Compiled with PGMaps foliage and colours.'
+    : 'Available for lodgepole pine, interior spruce (proxy), subalpine fir, Douglas-fir, western hemlock, western redcedar and shrub (variant 1).'
   input('plot').disabled = mode === 'treegen'
   for (const field of ['drawing', 'shared', 'stand', 'branchlets'])
     input(field).parentElement!.hidden = !!plot || (field === 'shared' && !__INTEGRATIONS__.includes('shared'))
@@ -299,7 +316,7 @@ function updateLabels() {
     : 'Drag over the right view to compare a matching patch. Pin a worker to compare with another engine under the same camera. All stands here are synthetic.'
   el('sun').textContent =
     '21 June · ' + s.hour + ':00 PDT · Sun ' + scene.environment!.sunPosition.elevationDegrees.toFixed(1) + '°'
-  for (const id of [...controls, 'roughness', 'transmission', 'opacity']) {
+  for (const id of [...controls, 'roughness', 'transmission', 'opacity', 'autumn', 'roots']) {
     const node = input(id)
     node.parentElement!.querySelector('output')!.textContent =
       node.value +
@@ -315,6 +332,8 @@ function updateLabels() {
   }
   el('nativeControls').hidden = mode !== 'native'
   el('worldControls').hidden = mode !== 'worldgen'
+  el('forestProgress').hidden = !plot
+  el('forestGlb').hidden = !plot || !__INTEGRATIONS__.includes('treegen')
   el('generator').hidden = mode !== 'treegen'
   el('target').textContent = mode === 'native' ? views + '-view card' : el('modes').querySelector('.on')!.textContent
   el('source').textContent = pinned
@@ -368,24 +387,49 @@ function redraw() {
     el('timing').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
     status(
       (s.shared ? 'Shared geometry · ' : 'PGMaps tree layer · ') +
-        (v.rebuild ? 'includes CPU bake and upload' : 'warm draw with pixel readback') +
+        (v.rebuild
+          ? s.trial
+            ? 'includes compiled card upload'
+            : 'includes CPU bake and upload'
+          : 'warm draw with pixel readback') +
         ' · 440 × 440 px',
     )
     attempt(measure)
   } else if (gen) {
     const species = input('recipe').value
-    const asset = catalog.catalog.find((a: { name: string }) => a.name === species)
-    if (!asset) throw Error('Choose a TreeGen preset from the catalogue.')
+    const asset = selectedPreset()
+    if (!asset) {
+      gen.clear()
+      el('leaves').hidden = true
+      stats = { revision: catalog.revision, match: 'unmapped' }
+      el('timing').textContent = ''
+      status(
+        species ? 'Choose a listed preset.' : 'No reference selected for ' + label() + '. Choose a preset to compare.',
+        false,
+      )
+      return
+    }
+    const seed = Number(input('seed').value)
+    if (!input('seed').value || !Number.isInteger(seed) || seed < 0 || seed > 999999)
+      throw Error('Use a seed from 0 to 999999.')
+
     const recipe = {
       species,
-      seed: Number(input('seed').value),
+      seed,
+      ...(asset.woody ? { barkSource: input('barkSource').value, roughness: +input('roughness').value } : {}),
+      ...(asset.isTree
+        ? {
+            surfaceRoots: +input('roots').value,
+            ...(input('moss').checked ? { epiphytes: { species: 'Cushion Moss' } } : {}),
+          }
+        : {}),
+      ...(asset.autumn ? foliage(species, +input('autumn').value) : {}),
       detail: 'balanced',
       resolution: 256,
       ...(asset.leafOpacity != null
         ? {
             leafOpacity: +input('opacity').value,
             transmission: +input('transmission').value,
-            roughness: +input('roughness').value,
           }
         : {}),
     }
@@ -393,8 +437,25 @@ function redraw() {
     const link = catalog.native
       .find((a: { drawing: string }) => a.drawing === s.drawing)
       .references.find((a: { name: string }) => a.name === species)
-    stats = { triangles, recipe, revision: catalog.revision, match: link?.match ?? 'independent' }
+    stats = {
+      triangles,
+      recipe,
+      key: asset.key,
+      botanicalName: asset.botanicalName,
+      countrySource: asset.countrySource,
+      revision: catalog.revision,
+      match: link?.match ?? 'independent',
+    }
     el('timing').textContent = triangles.toLocaleString() + ' tris'
+    el('leaves').hidden = !gen.attached()
+    el('recipeInfo').textContent = [
+      asset.key,
+      asset.nativeCountries.includes('canada') ? 'Native to Canada · verify local habitat' : '',
+      asset.name === 'Quaking Aspen' || asset.name === 'Western Larch' ? 'Illustrative BC seasonal colours' : '',
+      input('moss').checked ? 'Illustrative cushion moss' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
     status(
       [
         asset.botanicalName || asset.kind,
@@ -417,15 +478,47 @@ function dispose() {
   rect = { ...full }
   box = undefined
 }
+function selectedPreset(): Preset | undefined {
+  return catalog.catalog.find((a: Preset) => a.name === input('recipe').value)
+}
+function fillCollection() {
+  const group = input('collection').value
+  const references = new Set(
+    catalog.native.flatMap((d: { references: { name: string }[] }) => d.references.map((r) => r.name)),
+  )
+  const options = (catalog.catalog as Preset[]).filter(
+    (a) =>
+      group === 'all' ||
+      (group === 'canada' && a.nativeCountries.includes('canada')) ||
+      (group === 'bc' && references.has(a.name)) ||
+      (group === 'ground' && groundPlants.includes(a.name)),
+  )
+  el('recipes').replaceChildren(...options.map((a) => new Option(a.botanicalName || a.kind, a.name)))
+  input('recipe').placeholder = 'Search ' + options.length.toLocaleString() + ' presets'
+  return options
+}
 function defaults() {
-  const spec = presetDefaults(input('recipe').value)
+  const asset = selectedPreset()
+  const spec = asset ? presetDefaults(asset.name) : {}
   for (const k of ['transmission', 'roughness', 'opacity']) {
     input(k).value = String(k === 'opacity' ? (spec.leafOpacity ?? 1) : (spec[k] ?? 1))
-    input(k).disabled = spec.leafOpacity == null
+    input(k).disabled = k === 'roughness' ? !asset?.woody : spec.leafOpacity == null
   }
+  input('barkSource').value = 'native'
+  input('barkSource').disabled = !asset?.woody
+  input('autumn').disabled = !asset?.autumn
+  input('roots').disabled = input('moss').disabled = !asset?.isTree
+  input('roots').value = input('autumn').value = '0'
+  input('moss').checked = false
+  const link = el('rangeSource') as HTMLAnchorElement
+  link.hidden = !asset?.countrySource
+  link.href = asset?.countrySource ?? ''
+  el('recipeInfo').textContent = ''
+  el('leaves').hidden = true
 }
 async function mount() {
   dispose()
+  if (s.plot || !s.shared || !hasTrial(s.drawing, s.variant)) s.trial = false
   resetMetrics()
   stats = {}
   plotModels = []
@@ -447,12 +540,30 @@ async function mount() {
     plotModels = models
   }
   if (s.shared) {
-    const model = await loadModel(new URL(withBase('/shared/bank/'), location.href), s.drawing, s.variant)
+    const model = await loadModel(
+      new URL(withBase(s.trial ? '/trial/bank/' : '/shared/bank/'), location.href),
+      s.drawing,
+      s.variant,
+      s.trial && mode === 'native',
+    )
     if (ticket !== token) return
+    if (
+      s.trial &&
+      (model.row.reference?.revision !== revision ||
+        model.row.reference.recipe.species !== trialSpecies[s.drawing as keyof typeof trialSpecies])
+    )
+      throw Error('Rebuild the TreeGen trial for this generator.')
     if (model.row.species !== describe(s.drawing).species) throw Error('Shared model species mismatch')
     if (mode === 'smartimposter' && !model.row.smartId)
       throw Error('SmartImposter has no atlas for this variant. Select Variant 1 or turn off Shared geometry.')
     installBankModel(model)
+    if (s.trial && model.row.reference)
+      el('trialNote').textContent +=
+        ' ' +
+        model.row.reference.source.triangles.toLocaleString() +
+        ' → ' +
+        model.row.triangles.toLocaleString() +
+        ' triangles.'
   }
   if (mode === 'native') {
     const canvas = surface()
@@ -461,10 +572,14 @@ async function mount() {
   } else if (mode === 'treegen') {
     catalog ??= await load()
     if (ticket !== token) return
-    if (!el('recipes').childElementCount)
-      for (const item of catalog.catalog) el('recipes').append(new Option(item.botanicalName || item.kind, item.name))
+    if (!el('barkSource').childElementCount) {
+      const donors = (catalog.catalog as Preset[]).filter((a) => a.isTree && a.woody)
+      el('barkSource').append(new Option('This species', 'native'), ...donors.map((a) => new Option(a.name, a.name)))
+    }
+    input('collection').value = 'all'
+    fillCollection()
     const match = catalog.native.find((a: { drawing: string }) => a.drawing === s.drawing).references[0]
-    input('recipe').value = match?.name ?? 'Lodgepole Pine'
+    input('recipe').value = match?.name ?? ''
     defaults()
     const canvas = surface()
     right.append(canvas)
@@ -502,6 +617,7 @@ async function mount() {
   redraw()
 }
 function start() {
+  if (s.plot || mode !== 'native' || !(s.shared || s.branchlets)) s.limitMips = false
   const task = mount(),
     ticket = token
   void task.catch((e) => {
@@ -514,6 +630,16 @@ function refresh() {
   } catch (e) {
     failure(e)
   }
+}
+input('trial').onchange = () => {
+  s.trial = input('trial').checked
+  if (s.trial) s.shared = true
+  unpin()
+  start()
+}
+input('limitMips').onchange = () => {
+  s.limitMips = input('limitMips').checked
+  refresh()
 }
 input('plot').onchange = () => {
   const value = input('plot').value
@@ -618,15 +744,31 @@ el('landscape').onclick = () => {
   unpin()
   start()
 }
-for (const k of ['seed', 'recipe', 'transmission', 'opacity', 'roughness'])
+input('collection').onchange = () => {
+  const list = fillCollection()
+  if (!list.some((a) => a.name === input('recipe').value)) {
+    input('recipe').value = list[0]?.name ?? ''
+    defaults()
+    refresh()
+  }
+}
+for (const k of ['seed', 'recipe', 'transmission', 'opacity', 'roughness', 'roots', 'autumn', 'barkSource', 'moss'])
   input(k).onchange = () => {
     try {
       if (k === 'recipe') defaults()
+      if (k === 'barkSource')
+        input('roughness').value = String(
+          presetDefaults(input(k).value === 'native' ? input('recipe').value : input(k).value).roughness,
+        )
       refresh()
     } catch (e) {
       failure(e)
     }
   }
+el('leaves').onclick = () =>
+  attempt(() =>
+    save('treegen-leaves.json', { ...gen!.leaves(), recipe: stats.recipe, key: stats.key, revision: catalog.revision }),
+  )
 el('glb').onclick = async () => {
   try {
     save('treegen.glb', await gen!.export())
@@ -635,7 +777,7 @@ el('glb').onclick = async () => {
   }
 }
 el('reset').onclick = () => {
-  s = { ...initial, shared: s.shared }
+  s = { ...initial, shared: s.shared, trial: s.trial }
   views = 8
   unpin()
   start()
@@ -647,6 +789,25 @@ el('far').onclick = () => {
   s.elevation = 0
   s.azimuth = 0
   start()
+}
+el('forestGlb').onclick = async () => {
+  const snapshot = { ...s }
+  if (!snapshot.plot) return
+  const button = el('forestGlb') as HTMLButtonElement
+  const progress = (msg: string) => (el('forestProgress').textContent = msg)
+  button.disabled = true
+  try {
+    progress('Preparing ' + stands[snapshot.plot].name + '…')
+    const { forestArchive } = await import('./forestExport.js')
+    catalog ??= await load()
+    const archive = await forestArchive(fixture(snapshot), snapshot, catalog, progress)
+    save(snapshot.plot + '-treegen.zip', archive)
+    progress('Saved ' + stands[snapshot.plot].name + ' · ' + (archive.size / 1e6).toFixed(1) + ' MB')
+  } catch (e) {
+    progress(String(e))
+  } finally {
+    button.disabled = false
+  }
 }
 el('scene').onclick = () => save('lab-scene.json', fixture(s))
 el('report').onclick = () =>

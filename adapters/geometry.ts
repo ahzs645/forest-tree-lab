@@ -50,3 +50,37 @@ export function splitMesh(mesh: BankMesh, height: number, width: number) {
       radius = Math.max(radius, Math.hypot(pos[i], pos[i + 1] - height / 2, pos[i + 2]))
   return { bark, leaves, radius }
 }
+
+// All the foliage in a generated trial model uses one spray. Isolate that
+// cell before a renderer computes coverage or resamples its texture array.
+export function isolateSpray(
+  mesh: BankMesh,
+  sheet: { width: number; height: number; pixels: Uint8Array },
+  cell: number,
+) {
+  const { width, height, pixels } = sheet
+  if (width % cell || height % cell || pixels.length !== 4 * width * height) throw Error('Invalid foliage sheet')
+  const uvs = mesh.uvs.slice()
+  let x = -1,
+    y = -1
+  for (let i = 0; i < uvs.length; i += 2) {
+    if (uvs[i] < 0) continue
+    const u = uvs[i] * width,
+      v = uvs[i + 1] * height
+    if (x < 0) {
+      x = Math.floor(u / cell) * cell
+      y = Math.floor(v / cell) * cell
+    }
+    if (x < 0 || y < 0 || x + cell > width || y + cell > height || u < x || u >= x + cell || v < y || v >= y + cell)
+      throw Error('Expected a single spray cell')
+    uvs[i] = (u - x) / cell
+    uvs[i + 1] = (v - y) / cell
+  }
+  if (x < 0) throw Error('No foliage in trial mesh')
+  const data = new Uint8Array(4 * cell * cell)
+  for (let j = 0; j < cell; j++) {
+    const start = 4 * ((y + j) * width + x)
+    data.set(pixels.subarray(start, start + 4 * cell), j * 4 * cell)
+  }
+  return { mesh: { ...mesh, uvs }, spray: { width: cell, height: cell, pixels: data, isolated: true } }
+}

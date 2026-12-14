@@ -36,7 +36,7 @@ export function external(
     params.set('sha256', shared.sha256)
   }
   const engine = startEngineWorker(
-    withBase((shared ? '/shared/' : '/engines/') + id + '/pgmaps-engine.js') + '?' + params,
+    withBase((shared ? (s.trial ? '/trial/' : '/shared/') : '/engines/') + id + '/pgmaps-engine.js') + '?' + params,
     box,
     id,
   )

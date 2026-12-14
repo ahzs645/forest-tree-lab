@@ -60,7 +60,17 @@
         </div>
         <label class="check"><input type="checkbox" id="stand" />495-tree stand</label>
         <label class="check" id="bankToggle" hidden><input type="checkbox" id="shared" />Shared geometry</label>
+        <label class="check" id="trialToggle" hidden><input type="checkbox" id="trial" />TreeGen trial</label>
+        <small id="trialNote" hidden></small>
+        <a id="trialCompare" target="_blank" rel="noopener" hidden>Compare 16 angles · PGMaps, source, compiled</a>
         <label class="check"><input type="checkbox" id="branchlets" />Fine forks · native pair</label>
+        <label
+          id="mipToggle"
+          class="check"
+          title="Keep at least six texels per spray in the native mesh. Check for shimmer in motion."
+        >
+          <input type="checkbox" id="limitMips" />Preserve distant needles
+        </label>
         <h2>Camera &amp; light</h2>
         <label
           >Distance <output></output><input id="distance" type="range" min="12" max="400" step="1" value="36"
@@ -118,11 +128,19 @@
         >
         <div id="generator" hidden>
           <label
-            >TreeGen catalogue<input id="recipe" type="search" list="recipes" placeholder="Search 975 presets" /></label
+            >Collection<select id="collection">
+              <option value="all">All assets</option>
+              <option value="canada">Native to Canada</option>
+              <option value="bc">BC tree references</option>
+              <option value="ground">Forest floor trial</option>
+            </select></label
+          >
+          <label
+            >TreeGen catalogue<input id="recipe" type="search" list="recipes" placeholder="Choose a preset" /></label
           ><datalist id="recipes"></datalist>
           <label>Seed<input id="seed" type="number" min="0" max="999999" value="734" /></label>
           <label
-            >Opacity <output></output><input id="opacity" type="range" min="0" max="1" step=".01" value=".6"
+            >Opacity <output></output><input id="opacity" type="range" min="0" max="1" step=".01" value="1"
           /></label>
           <label
             >Transmission <output></output><input id="transmission" type="range" min="0" max="2" step=".01" value="1"
@@ -130,7 +148,17 @@
           <label
             >Bark roughness <output></output><input id="roughness" type="range" min="0" max="1" step=".01" value=".9"
           /></label>
-          <button id="glb">Save GLB</button>
+          <label>Bark source<select id="barkSource"></select></label>
+          <label>Autumn <output></output><input type="range" id="autumn" min="0" max="1" step=".05" value="0" /></label>
+          <label
+            >Surface roots <output></output><input type="range" id="roots" min="0" max="1" step=".05" value="0"
+          /></label>
+          <label class="check"><input type="checkbox" id="moss" />Cushion moss</label>
+          <div class="row">
+            <button id="glb">Save GLB</button><button id="leaves">Leaf IDs ↓</button>
+            <a id="rangeSource" target="_blank" rel="noreferrer" hidden>Range at Kew</a>
+          </div>
+          <p id="recipeInfo"></p>
         </div>
         <div class="pair">
           <figure>
@@ -154,6 +182,8 @@
           ><button id="measure">Measure patch</button><button id="canopy">Canopy strip</button
           ><button id="apply" hidden>Try correction</button><button id="blink">Blink</button
           ><button id="png">PNG ↓</button><button id="scene">Scene ↓</button>
+          <button id="forestGlb" hidden>Forest GLB + records ↓</button>
+          <span id="forestProgress" role="status"></span>
         </div>
         <div id="scores"></div>
         <div id="habitat" hidden></div>

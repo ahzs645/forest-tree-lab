@@ -4,7 +4,8 @@ import { chromium } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-const shared = process.argv.includes('--shared')
+const trial = process.argv.includes('--trial')
+const shared = trial || process.argv.includes('--shared')
 const folder = process.env.PGMAPS_TREE_PROBE_OUT ?? (shared ? 'artifacts/shared-runs' : 'artifacts/runs')
 await mkdir(folder, { recursive: true })
 const engine = process.argv[2] ?? 'native'
@@ -23,7 +24,7 @@ try {
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(msg.text())
   })
-  page.setDefaultTimeout(420000)
+  page.setDefaultTimeout(Number(process.env.TREE_LAB_TIMEOUT_MS ?? 420000))
   await page.goto(process.env.TREE_LAB_URL ?? 'http://127.0.0.1:4310/')
   const click = (id) => page.locator('#' + id).click()
   async function download(id, name) {
@@ -37,6 +38,7 @@ try {
     assert.equal(data.mode, engine)
     if (shared) {
       assert.equal(data.stats.sharedModel?.file, 'pine-0.json')
+      if (trial) assert.equal(data.stats.sharedModel.reference.recipe.species, 'Lodgepole Pine')
       assert.match(data.stats.sharedModel.sha256, /^[a-f0-9]{64}$/)
     }
     assert.ok(data.metrics?.candidate > 1 && data.metrics?.candidate < 254, 'Missing or blank frame')
@@ -47,7 +49,7 @@ try {
   if (shared) {
     assert.ok(engine !== 'treegen', 'Use a renderer probe with --shared')
     assert.ok(await page.locator('#shared').isVisible(), 'Build the shared workers with npm run connect first')
-    await page.locator('#shared').check()
+    await page.locator(trial ? '#trial' : '#shared').check()
     await page.waitForSelector('#scores strong')
   }
   assert.ok(
@@ -161,6 +163,62 @@ try {
     await click('unpin')
     await click('reset')
     if (shared) await page.waitForSelector('#scores strong')
+    // Compare identical individual stems before occlusion in a stand hides
+    // the loss of fine needles. Use actual pixels at this camera resolution.
+    async function sweepDistances(detail) {
+      const distances = []
+      for (const metres of [36, 60, 80, 100, 120, 160, 200, 240, 280]) {
+        const coverage = await page.evaluate((distance) => {
+          const input = document.querySelector('#distance')
+          input.value = String(distance)
+          input.dispatchEvent(new Event('input'))
+          const mask = (selector) => {
+            const source = document.querySelector(selector)
+            const copy = document.createElement('canvas')
+            copy.width = source.width
+            copy.height = source.height
+            const ctx = copy.getContext('2d')
+            ctx.drawImage(source, 0, 0)
+            const { data } = ctx.getImageData(0, 0, copy.width, copy.height)
+            let count = 0,
+              top = copy.height,
+              bottom = -1
+            for (let i = 0; i < data.length; i += 4) {
+              if (Math.abs(data[i] - 217) + Math.abs(data[i + 1] - 227) + Math.abs(data[i + 2] - 219) <= 10) continue
+              const y = Math.floor(i / 4 / copy.width)
+              top = Math.min(top, y)
+              bottom = Math.max(bottom, y)
+              count++
+            }
+            return { pixels: count, height: Math.max(0, bottom - top + 1) }
+          }
+          return { mesh: mask('#reference'), card: mask('#right canvas') }
+        }, metres)
+        assert.ok(coverage.card.pixels > 0, 'Missing billboard at ' + metres + ' m')
+        distances.push({ metres, ...coverage, meshToCard: coverage.mesh.pixels / coverage.card.pixels })
+      }
+      await writeFile(
+        folder + (detail ? '/distances-detail.json' : '/distances.json'),
+        JSON.stringify(distances, null, 2),
+      )
+      console.log(
+        detail ? 'Detail sampler' : 'Default sampler',
+        'first sample with mesh coverage below half the card',
+        distances.find((r) => r.meshToCard < 0.5)?.metres ?? 'none',
+      )
+      return distances
+    }
+    const control = await sweepDistances(false)
+    if (shared) {
+      await page.locator('#limitMips').check()
+      const detail = await sweepDistances(true)
+      for (const [i, row] of detail.entries()) {
+        assert.deepEqual(row.card, control[i].card, 'The sampler changed the billboard')
+        assert.ok(row.mesh.pixels > 0, 'Missing detail mesh at ' + row.metres + ' m')
+        if (trial) assert.ok(row.meshToCard >= 0.5, 'Distant needle loss at ' + row.metres + ' m')
+      }
+      await page.locator('#limitMips').uncheck()
+    }
     await click('far')
     if (shared) await page.waitForSelector('#scores strong')
     await click('canopy')
@@ -168,6 +226,15 @@ try {
     await download('png', 'native-card-stand.png')
     const png = await page.locator('#reference').evaluate((c) => c.toDataURL())
     await writeFile(folder + '/native-mesh-stand.png', Buffer.from(png.split(',')[1], 'base64'))
+    if (shared) {
+      await page.locator('#limitMips').check()
+      await click('canopy')
+      const data = await report('native-detail-stand')
+      assert.ok(data.settings.limitMips)
+      if (trial) assert.ok(data.metrics.overlap >= 0.8, 'Distant stand no longer screens the canopy strip')
+      const image = await page.locator('#reference').evaluate((c) => c.toDataURL())
+      await writeFile(folder + '/native-detail-stand.png', Buffer.from(image.split(',')[1], 'base64'))
+    }
   } else {
     await mode()
     await page.waitForFunction(
@@ -178,7 +245,7 @@ try {
     assert.match(await page.locator('#status').textContent(), /Same species/)
     await click('measure')
     const data = await report('treegen')
-    assert.equal(data.stats.recipe.leafOpacity, 0.6)
+    assert.equal(data.stats.recipe.leafOpacity, 1)
     assert.equal(data.stats.match, 'species')
     assert.equal(data.stats.recipe.roughness, 0.83)
     assert.equal(data.stats.recipe.transmission, 0.51)

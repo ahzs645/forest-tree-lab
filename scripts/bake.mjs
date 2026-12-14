@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { chromium } from 'playwright'
 import { unzipSync } from 'fflate'
 import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
@@ -9,6 +10,7 @@ const { values } = parseArgs({
   options: {
     species: { type: 'string' },
     references: { type: 'boolean' },
+    resume: { type: 'boolean' },
     seed: { type: 'string', default: '734' },
   },
 })
@@ -38,6 +40,13 @@ try {
     await copyFile(join('public/treegen', name), join('artifacts/packs', name))
   const packs = []
   for (const asset of trees) {
+    if (values.resume) {
+      const cached = await verifiedPack(asset)
+      if (cached) {
+        packs.push(cached)
+        continue
+      }
+    }
     const page = await browser.newPage()
     try {
       const pack = await bake(page, asset)
@@ -54,21 +63,69 @@ try {
 } finally {
   await browser.close()
 }
+// Only resume the same recipe and revision after checking every declared file.
+async function verifiedPack(asset) {
+  const file = asset.id + '/' + seed + '/index.json'
+  const base = join('artifacts', 'packs', String(asset.id), String(seed))
+  let data
+  try {
+    data = JSON.parse(await readFile(join(base, 'index.json'), 'utf8'))
+    if (
+      data?.version !== 1 ||
+      data.revision !== metadata.revision ||
+      data.key !== asset.key ||
+      data.botanicalName !== asset.botanicalName ||
+      data.recipe?.seed !== seed ||
+      data.recipe.species !== asset.name ||
+      data.recipe.detail !== 'balanced' ||
+      data.recipe.resolution !== 256 ||
+      data.attachments !== 'leaves.json' ||
+      data.atlas !== 'atlas.json' ||
+      data.lod !== 'lod.json' ||
+      !Array.isArray(data.files) ||
+      new Set(data.files.map((item) => item?.file)).size !== data.files.length ||
+      ![
+        'leaves.json',
+        'lod.json',
+        'atlas.json',
+        'recipe.json',
+        'colour-preview.png',
+        'surface-preview.png',
+        'LOD0.glb',
+        'LOD1.glb',
+        'LOD2.glb',
+        'surface.rgba',
+        'colour.rgba',
+      ].every((f) => data.files.some((item) => item?.file === f))
+    )
+      return
+    for (const item of data.files) {
+      if (!/^[\w-]+\.(glb|json|png|rgba)$/.test(item?.file)) return
+      const b = await readFile(join(base, item.file))
+      if (b.length !== item.bytes || createHash('sha256').update(b).digest('hex') !== item.sha256) return
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return
+    throw error
+  }
+  console.log('Verified existing pack', asset.name)
+  return { key: asset.key, species: asset.name, botanicalName: asset.botanicalName, drawings: data.drawings, file }
+}
 async function bake(page, asset) {
   const recipe = { species: asset.name, seed, detail: 'balanced', resolution: 256 }
   await page.addScriptTag({ path: 'public/treegen/generator.js' })
   const start = performance.now()
-  const download = page.waitForEvent('download', { timeout: 180000 })
+  const download = page.waitForEvent('download', { timeout: 600000 })
   const [zip] = await Promise.all([
     download,
     page.evaluate(async (recipe) => {
-      const { THREE, createTree, bakeImpostor, lodBundle } = TreeGen
+      const { THREE, createTree, bakeImpostor, packageWithLeaves } = TreeGen
       const renderer = new THREE.WebGLRenderer()
       const tree = createTree(recipe)
       let atlas
       try {
         atlas = bakeImpostor(renderer, tree, { system: 'depth', grid: 5, tile: 128 })
-        const data = await lodBundle(renderer, tree, atlas, { system: 'depth', count: 3 })
+        const data = await packageWithLeaves(renderer, tree, atlas, { system: 'depth', count: 3 })
         const link = document.createElement('a')
         link.href = URL.createObjectURL(new Blob([data], { type: 'application/zip' }))
         link.download = 'tree.zip'

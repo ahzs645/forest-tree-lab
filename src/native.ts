@@ -5,15 +5,16 @@ import { treeSunDirection, type TreeInstance } from './pgmaps/forest'
 import { bakeTreeView } from './pgmaps/impostorBake'
 import { TREE_DRAWINGS, type ImpostorAtlas } from './pgmaps/impostor'
 import { fixture, station, type Settings } from './fixture'
-import { describe, restoreMesh, specimen } from './assets'
-import type { BankModel } from './bank'
+import { describe, restoreMesh, specimen, selectedModel } from './assets'
+import { compiledFrame, type BankModel } from './bank'
 import { landscapePass } from './floor'
 import { hasFloor, plotDrawings } from './habitat'
 import { drawingSpecies } from './pgmaps/forest'
+import { SPRAY_CELL_PIXELS } from './pgmaps/treeSprays'
 
 // Pack one row per requested drawing. Each row uses the selected variant.
 type Asset = Pick<ReturnType<typeof specimen>, 'drawing' | 'mesh'>
-function atlasFor(assets: Asset[], views: number): ImpostorAtlas {
+function atlasFor(assets: Asset[], views: number, compiled?: BankModel): ImpostorAtlas {
   const cellWidth = 58,
     cellHeight = 192,
     width = views * cellWidth,
@@ -25,7 +26,9 @@ function atlasFor(assets: Asset[], views: number): ImpostorAtlas {
   for (const [row, asset] of assets.entries()) {
     speciesRow[asset.drawing] = row
     for (let i = 0; i < views; i++) {
-      const v = bakeTreeView(asset.mesh, asset.drawing, (2 * Math.PI * i) / views, cellWidth, cellHeight)
+      const v = compiled
+        ? compiledFrame(compiled, views, i)
+        : bakeTreeView(asset.mesh, asset.drawing, (2 * Math.PI * i) / views, cellWidth, cellHeight)
       for (let y = 0; y < cellHeight; y++) {
         const start = y * cellWidth * 4,
           offset = ((row * cellHeight + y) * width + i * cellWidth) * 4
@@ -64,7 +67,8 @@ function cards(s: Settings, views: number, key: string, models: BankModel[]) {
         return { drawing: species, mesh: restoreMesh(model) }
       })
     : [specimen(s.drawing, s.variant, s.branchlets, s.shared)]
-  const value = atlasFor(assets, views)
+  const compiled = s.trial && !s.plot ? selectedModel(s) : undefined
+  const value = atlasFor(assets, views, compiled)
   lastAtlas = { key, value }
   return value
 }
@@ -78,6 +82,7 @@ export function native(canvas: HTMLCanvasElement) {
     return new MercatorCoordinate(origin.x + x * unit, origin.y - y * unit).toLngLat()
   }
   let floor: ReturnType<typeof landscapePass> | undefined
+  let detailSampler: WebGLSampler | null = null
   let key = '',
     layer: ReturnType<typeof createTreeLayer> | undefined
   function draw(s: Settings, views: number, models: BankModel[] = []) {
@@ -91,6 +96,7 @@ export function native(canvas: HTMLCanvasElement) {
       s.variant,
       s.branchlets,
       s.shared,
+      s.trial,
       views,
       ...models.map((m) => m.row.sha256),
     ].join('/')
@@ -150,7 +156,24 @@ export function native(canvas: HTMLCanvasElement) {
       g.clearColor(0.85, 0.89, 0.86, 1)
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT)
     }
-    layer!.render(g, { modelViewProjectionMatrix: matrix.elements })
+    // On tiny sprays the last mip levels can put every texel below the
+    // alpha cutoff. Test the sampler in isolation, keeping the PGMaps
+    // shader, shared texture and the billboard sampler unchanged.
+    const detail = s.limitMips && !views
+    if (detail && !detailSampler) {
+      detailSampler = g.createSampler()
+      if (!detailSampler) throw Error('Unable to create foliage sampler')
+      g.samplerParameteri(detailSampler, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE)
+      g.samplerParameteri(detailSampler, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE)
+      g.samplerParameteri(detailSampler, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR)
+      g.samplerParameterf(detailSampler, g.TEXTURE_MAX_LOD, Math.log2(SPRAY_CELL_PIXELS / 6))
+    }
+    if (detail) g.bindSampler(0, detailSampler)
+    try {
+      layer!.render(g, { modelViewProjectionMatrix: matrix.elements })
+    } finally {
+      if (detail) g.bindSampler(0, null)
+    }
     if (landscape) floor!.finish(scene, s, cam)
     const pixel = new Uint8Array(4)
     g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, pixel)
@@ -166,6 +189,7 @@ export function native(canvas: HTMLCanvasElement) {
   return {
     draw,
     dispose() {
+      gl!.deleteSampler(detailSampler)
       floor?.dispose()
       layer?.onRemove()
       gl!.getExtension('WEBGL_lose_context')?.loseContext()

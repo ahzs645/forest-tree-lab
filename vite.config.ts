@@ -7,6 +7,7 @@ const integrations = ['worldgen', 'nanite', 'smartimposter'].filter((id) =>
 if (existsSync('public/treegen/generator.js') && existsSync('public/treegen/catalog.json')) integrations.push('treegen')
 
 if (existsSync('public/shared/bank/index.json')) integrations.push('shared')
+if (existsSync('public/trial/bank/index.json')) integrations.push('trial')
 export default defineConfig({
   define: { __INTEGRATIONS__: JSON.stringify(integrations) },
   plugins: [

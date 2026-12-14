@@ -129,7 +129,7 @@ The adapter build uses the installed Vite configurations and transforms only the
 | Nanite        | Converts wood and sprays into a cluster hierarchy. Sends dimensions through the basic stem table to avoid replacing the mesh with an envelope. The probe requires all 495 stems on the mesh path.                        |
 | SmartImposter | Verifies that baking the bank inputs yields the installed worker's model-input hash. Uses the selected atlas slot. The supplied atlas has 29 primary and 9 second variants. Unsupported slots produce an explicit error. |
 
-The lab compares geometry while allowing renderer-specific materials, culling, wind and lighting. The shared bank uses native PGMaps drawings. TreeGen remains a separate botanical reference and export format. The adapters do not inject arbitrary TreeGen GLBs into production scenes.
+The shared bank uses the original PGMaps drawings. The optional **TreeGen trial** supplies thirteen variants in a separate bank. In both modes each renderer controls materials, lighting, wind and culling. The PGMaps release importer continues to verify its original archive and model IDs.
 
 The adapter build also writes SmartImposter JSON overrides to `artifacts/smartimposter/`. If the baked atlas is out of date, set `PGMAPS_SMARTIMPOSTER_MODELS_DIR` to that absolute path while running `npm run engines:build -- --engine=smartimposter` in PGMaps, then import and connect again. Repeat after a model change.
 
@@ -159,20 +159,55 @@ Build the clean, pinned [ProcThreeTree](https://github.com/SamG-Coder/ProcThreeT
 
 ```sh
 git clone https://github.com/SamG-Coder/ProcThreeTree.git .cache/ProcThreeTree
-git -C .cache/ProcThreeTree checkout --detach be19d12153765c600ffa72443ca9ba1872bb1e0a
+git -C .cache/ProcThreeTree checkout --detach 853b3780c6585df8fe5e91f49d39dac7dafa399c
 npm ci --prefix .cache/ProcThreeTree
 npm run treegen
 ```
 
-This writes 975 presets, scientific names, drawing links and a local generator to `public/treegen/`. Restart the viewer for the TreeGen tab. Keep the license files and field study notices with the catalogue. For browser exports and probes install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH` to an existing executable.
+This writes 1,441 presets, scientific names, drawing links and a local generator to `public/treegen/`. Restart the viewer for the TreeGen tab. Keep the license files and field study notices with the catalogue. For browser exports and probes install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH` to an existing executable.
 
 | Command                                              | Output                                                       |
 | ---------------------------------------------------- | ------------------------------------------------------------ |
 | `npm run bake`                                       | Lodgepole pine, seed 734                                     |
 | `npm run bake -- --species "White Spruce" --seed 42` | One requested tree, also accepts a key such as `treegen/786` |
-| `npm run bake -- --references`                       | All 16 regional reference trees and a shared lookup index    |
+| `npm run bake -- --references`                       | All 17 regional reference trees and a shared lookup index    |
 | `npm run treegen -- --glb`                           | Single-resolution regional GLBs in `artifacts/models/`       |
-| `npm run treegen -- --glb --conifers`                | 49 pine and 10 spruce GLBs in `artifacts/conifers/`          |
+| `npm run treegen -- --glb --conifers`                | 45 pines, 10 spruces and 5 legacy GLBs in `artifacts/conifers/`          |
+
+### BC reference and export workflow
+
+The optional generator uses [TreeGen v2.10.0](https://github.com/SamG-Coder/ProcThreeTree/releases/tag/v2.10.0). It includes the v2.9 forest and leaf exporters and supports independent bark sources. Its prompt model is excluded. This build has 173 entries flagged native to Canada. Use the Kew link to check the range, then verify habitat against local evidence. A Canada tag alone is insufficient to place an asset on a BC site.
+
+**TreeGen assets** starts from the selected drawing. Yellow-cedar has a direct botanical reference, interior spruce has two parents and black cottonwood has no matching preset. An empty selection requires an explicit choice. The BC list contains 15 exact references and two spruce parents. The conifer download selects scientific genera and five named legacy exceptions independently of opacity. Its 60 species include non-BC species. New pines use masked leaves at 100% opacity. Lowering opacity enables blending for comparison.
+
+The preview uses an illustrative green aspen summer palette and a separate western larch needle palette. **Autumn** varies foliage colour independently of camera time. **Bark source**, **Surface roots** and **Cushion moss** are optional specimen edits. Treat them as visual trials. Terrain fitting and verified epiphyte occurrence require site-specific work. Changing the drawing resets those edits. The viewer redraws on changes and leaves the idle specimen still.
+
+On a Tabor or Purden plot, **Forest GLB + records** writes the current vegetation as instanced geometry with the original scene, source attribution and per-prototype records in a ZIP. Use a viewer supporting `EXT_mesh_gpu_instancing` and optionally `_COLOR_0`. The vegetation uses one reduced prototype per named preset. Positions and dimensions come from the active stand. Young forms use scaling. The header in `instances.json` identifies the coordinate frame. Mesh instances are ordered by record within each species. White spruce represents the hybrid. The export assigns illustrative common snowberry to generic shrub patches and adds a separately identified fireweed, twinflower or bunchberry companion. Exclude these herb companions when counting inventory records. The stand uses its own summer defaults. Individual specimen edits, terrain, weather, wind and harvest debris are outside the vegetation GLB.
+
+### Compare the optional TreeGen trial
+
+[See the compiled models, four-renderer comparison and measured tradeoffs](docs/compiled-trees.md).
+
+Build the shared workers and catalogue first. Use the same PGMaps checkout and locally composed SmartImposter baker as the imported worker. The viewer does not ship or require the build tools.
+
+```sh
+npm run trial -- ../PGMaps
+npm run build
+npm run preview
+```
+
+Use **TreeGen trial** with either variant of lodgepole pine, Douglas-fir, subalpine fir, western hemlock, western redcedar or interior spruce. The spruce uses white spruce as one parent of the hybrid. The shrub's first variant uses illustrative common snowberry. The toggle enables **Shared geometry** for an individual specimen or the 495-tree stand. Disable it for the PGMaps control. Mixed plots retain their original inventory and renderer-specific assets.
+
+**Compare 16 angles** opens the lossless colour sheet. Its rows show the PGMaps control, the original TreeGen reference and the selected mesh, in that order. Columns start at zero degrees and step by 22.5 degrees. All three use the same palette, cutout sheet and rasterizer. Open the downloaded report to find the input hashes, species relationship, recipe, attachment count, triangle counts and candidate scores under `stats.sharedModel`.
+
+### How the compiler chooses a mesh
+
+1. Edit [the trial profile](scripts/treegen-profile.json) and rerun the build above. It starts from a fixed reference detail of 0.012 and seeds 734 and 735. This is the original trial geometry. The full generator supports higher details. Each conifer shoot has two crossed cards. Snowberry has one card per attachment.
+2. The compiler tries lower detail levels in ascending order. For each bearing, it thresholds alpha at 0.45, compares the intersection over union of the two masks and measures the absolute relative change in area. The first cheaper candidate with at least 75% overlap at every angle, 80% mean overlap and at most 12% area change at every angle wins. Otherwise it retains the reference. The shrub retains its original geometry.
+3. `public/trial/bank/index.json` maps each PGMaps control hash to the reference JSON, selected JSON, preview PNG and card file. Each 58 × 192 view has two consecutive RGBA8 planes. The first contains colour and coverage. The second stores two normal components, a foliage flag and depth. Eight-view mode takes every other bearing from the same sixteen-view bake. The native viewer verifies the mesh and cards before using them. It retains the mesh for the comparison pane.
+4. Nanite rebuilds its cluster hierarchy and computes coverage on the isolated species spray. Worldgen uses the same isolated cell with coverage-preserving mipmaps and bakes its own distant views. SmartImposter uses its existing coverage resolve and a newly compiled atlas with verified variant slots. Build the adapters against the Worldgen revision pinned by PGMaps (`edd7706`) or a compatible successor. Regenerate the trial after changing its generator, source models or worker adapters.
+
+Run `npm test` with the generated banks present for byte parity against the CPU baker. With the trial viewer running, `npm run probe:cards` checks the 13 native selections and saves the mesh and card frames. Compare the mesh-to-card sweeps separately. A good match between two offline cards cannot guarantee the same match to a textured mesh at every distance.
 
 ## Consume a tree package
 
@@ -181,7 +216,25 @@ This writes 975 presets, scientific names, drawing links and a local generator t
 3. Read `lod.json` for Y-up glTF bounds, triangles, percent-of-screen-height thresholds and hysteresis. Fetch only the appropriate mesh or atlas. The three GLBs are independently usable. A PGMaps importer must account for the Z-up native coordinate system.
 4. For the distant level, load `atlas.json`, `colour.rgba` and `surface.rgba`. The 5 × 5 upper-hemisphere views use 128 px tiles and bottom-left origin. Read the raw RGBA8 bytes directly. RGB stores square-root encoded colour with coverage in A. The surface channels encode octahedral normals in RG, depth in B and roughness in A. Account for coverage in both maps as in TreeGen's `loadAtlas` and shaders. The preview PNGs omit the original alpha channel.
 
+5. For foliage replacement, read `leaves.json` at the chosen mesh level. The file has IDs, local base positions in metres, XYZW rotations and width/length pairs. A conifer record can describe a shoot. Keep transforms by level even for the same ID. Reduced attachments may move and change size. The final image level has no leaf records. To resume a long reference bake, `npm run bake -- --references --resume` validates the revision, recipe, required files and checksums before reusing each existing pack.
+
 ## Test and measure
+
+The optional browser integration check uses the running viewer. It exercises the catalogue and controls, cutout material, leaf ID hierarchy and both stand downloads. It checks binary instance translations against the original IDs. The renderer probes exercise the same inputs for the control and trial banks. Give each run a separate output directory to retain both reports.
+
+**Preserve distant needles** tests an optional native mesh sampler. It caps mip selection at six texels per spray so fine shoots can survive the alpha cutout. The default is off. It leaves the billboard, worker textures and pinned PGMaps renderer unchanged. Check shimmering on a moving camera before adopting this setting. The native probe writes nine single-tree coverage samples from 36 to 280 m to `distances.json`. For a shared drawing it repeats the sweep with this option in `distances-detail.json`. At 440 × 440 pixels the trial must retain at least half the billboard area at each distance and 80% mask overlap in the central stand strip. These are visual regression limits for this camera. Never treat the distance in metres as a universal LOD threshold. The default sampler's measurements are retained even when it loses the full mesh entirely.
+
+On slow software adapters, set `TREE_LAB_TIMEOUT_MS` to extend the renderer probe's default seven-minute wait for a completed frame. Timeouts and measurements on a shared CPU should be reported separately from hardware GPU results.
+
+```sh
+npm run probe:treegen
+for renderer in native nanite worldgen smartimposter; do
+  PGMAPS_TREE_PROBE_OUT=artifacts/control npm run probe -- "$renderer" --shared
+  PGMAPS_TREE_PROBE_OUT=artifacts/candidate npm run probe -- "$renderer" --trial
+done
+npm run probe -- smartimposter --trial --tiles
+```
+
 
 ```sh
 npm test
