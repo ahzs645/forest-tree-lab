@@ -1,4 +1,4 @@
-import { PACKAGE_SPECIES_IDS, type TreeSpeciesId } from './pgmaps/forest'
+import { treeDrawing, type TreeDrawingId, PACKAGE_SPECIES_IDS, type TreeSpeciesId } from './pgmaps/forest'
 import { finalStandForEngine, SCENE_TREE_FIELDS } from './pgmaps/sceneComponents'
 import type { ScenePackage } from './pgmaps/scenePackage'
 type Trees = ScenePackage['trees']
@@ -18,15 +18,36 @@ export function treeRoutes(request: Trees, sent: Trees, caps?: string[]) {
   if (request.count !== sent.count) throw Error('Stem count changed during species negotiation')
   const requested = read(request)
   const delivered = read(sent)
-  const groups = new Map<TreeSpeciesId, { requested: TreeSpeciesId; sent: TreeSpeciesId; count: number }>()
+  const groups = new Map<
+    TreeDrawingId,
+    {
+      requested: TreeSpeciesId
+      sent: TreeSpeciesId
+      count: number
+      drawing?: TreeDrawingId
+      sentDrawing?: TreeDrawingId
+    }
+  >()
+  function form(t: Trees, i: number) {
+    const column = t.fields.indexOf('form')
+    const v = column === -1 ? 0 : t.data[i * t.fields.length + column]
+    return v === 2 ? 'shrub' : v === 1 ? 'young' : undefined
+  }
   let substituted = 0
   for (let i = 0; i < request.count; i++) {
     const from = requested(i),
       to = delivered(i)
-    const group = groups.get(from) ?? { requested: from, sent: to, count: 0 }
+    const drawing = treeDrawing(from, form(request, i))
+    const sentDrawing = treeDrawing(to, form(sent, i))
+    const group = groups.get(drawing) ?? {
+      requested: from,
+      sent: to,
+      count: 0,
+      ...(drawing !== from ? { drawing, sentDrawing } : {}),
+    }
     if (group.sent !== to) throw Error('Inconsistent species substitution')
     group.count++
-    groups.set(from, group)
+    groups.set(drawing, group)
     if (from !== to) substituted++
   }
   // Evaluate the full list separately. Do not send these test stems.

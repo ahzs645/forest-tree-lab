@@ -1,3 +1,5 @@
+import { showSample } from './canopyMap'
+import { habitatReport, hasFloor, landscapeDefaults, plotDrawings } from './habitat'
 import { loadModel, type BankModel } from './bank'
 import { stands } from './stands'
 import { treeRoutes, type TreeRoutes } from './routes'
@@ -56,7 +58,7 @@ function displayRoutes(routes: TreeRoutes) {
   const changes = routes.catalogue.filter((r) => r.requested !== r.sent)
   el('routeSummary').textContent =
     routes.count.toLocaleString() +
-    (routes.count === 1 ? ' tree · ' : ' trees · ') +
+    (s.understorey ? ' stems and patches · ' : routes.count === 1 ? ' tree · ' : ' trees · ') +
     routes.substituted +
     (routes.substituted === 1 ? ' species substitution in this scene' : ' species substitutions in this scene')
   el('provenance').textContent = s.shared
@@ -70,8 +72,10 @@ function displayRoutes(routes: TreeRoutes) {
     ...routes.stand.map((row) => {
       const node = document.createElement('span')
       node.textContent =
-        describe(row.requested).label +
-        (row.sent === row.requested ? '' : ' → ' + describe(row.sent).label) +
+        describe(row.drawing ?? row.requested).label +
+        ((row.sentDrawing ?? row.sent) === (row.drawing ?? row.requested)
+          ? ''
+          : ' → ' + describe(row.sentDrawing ?? row.sent).label) +
         ' × ' +
         row.count
       return node
@@ -143,7 +147,7 @@ function measure() {
     ['Candidate luma', v.candidate.toFixed(1)],
     ['Mean error', v.mae.toFixed(1)],
   ]
-  if (mode === 'native' && !pinned && v.overlap != null)
+  if (mode === 'native' && !pinned && !hasFloor(s) && v.overlap != null)
     fields.push(
       ['Mask overlap', (v.overlap * 100).toFixed(1) + '%'],
       ['Area error', v.areaError == null ? '—' : (v.areaError * 100).toFixed(1) + '%'],
@@ -189,12 +193,15 @@ function resetMetrics() {
 function setActive(id: string, value: unknown) {
   for (const b of el(id).querySelectorAll('button')) b.classList.toggle('on', b.dataset.value === String(value))
 }
-const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure'] as const
+const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure', 'canopyEV', 'groundEV'] as const
 function sync() {
   input('drawing').value = describe(s.drawing).label
   input('plot').value = s.plot ?? ''
   input('adaptive').checked = s.adaptive
   input('competition').checked = s.competition
+  for (const k of ['lidar', 'harvest', 'understorey', 'floor'] as const) input(k).checked = s[k]
+  input('age').value = String(s.age)
+  input('visibility').value = String(s.visibility)
   for (const field of controls) input(field).value = String(s[field])
   for (const field of ['stand', 'projected', 'branchlets', 'shared'] as const) input(field).checked = s[field]
   for (const id of ['variant', 'views', 'modes'])
@@ -216,6 +223,57 @@ function updateLabels() {
       ' stems/ha'
     : (asset.botanicalName ?? 'Alder and willow form')
   el('adaptiveToggle').hidden = el('competitionToggle').hidden = !plot
+  el('layers').hidden = el('lighting').hidden = !plot
+  el('cutAge').hidden = !s.harvest
+  el('habitat').hidden = !hasFloor(s)
+  el('purdenBoundary').hidden = s.plot !== 'purden'
+  el('sample').hidden = !s.plot || !s.lidar
+  if (s.plot && s.lidar) {
+    const map = el('canopyMap') as HTMLCanvasElement
+    const key = s.plot + String(s.harvest)
+    if (map.dataset.key !== key) {
+      showSample(map, s.plot, s.harvest, el('sampleValue'))
+      map.dataset.key = key
+    }
+  }
+  input('floor').disabled = s.understorey || s.harvest || s.lidar || s.visibility > 0
+  input('floor').checked = hasFloor(s)
+  input('exposure').parentElement!.hidden = !!plot && mode === 'native'
+  for (const k of ['canopyEV', 'groundEV']) input(k).disabled = !hasFloor(s) || (mode !== 'native' && !!pinned)
+  el('lightNote').textContent =
+    mode !== 'native'
+      ? pinned
+        ? 'Worker exposure and visibility affect the right pane. Unpin for native controls.'
+        : !hasFloor(s)
+          ? 'Enable the forest floor for separate exposure controls on the native reference. Worker exposure adjusts the right pane.'
+          : 'Canopy and ground adjust the native reference at left. Worker exposure adjusts the right pane. Visibility applies to both.'
+      : hasFloor(s)
+        ? 'Canopy and ground exposure adjust the right view independently.'
+        : 'Enable the forest floor to adjust canopy and ground separately.'
+  el('landscape').textContent = s.harvest && s.lidar && s.understorey ? 'Clear layers' : 'Try all layers'
+  if (hasFloor(s)) {
+    const { inventory: v, wood: w, lidar } = habitatReport(scene, s)!
+    el('habitat').textContent = [
+      v.mature.toLocaleString() + ' mature trees',
+      ...(s.understorey
+        ? [
+            v.shrub + ' shrub patches',
+            v.young + ' young conifers',
+            s.plot === 'tabor' ? 'VRI shrub target 10% at 1 m' : 'Shrub cover unknown · trial target 6% at 1 m',
+          ]
+        : []),
+      ...(s.harvest ? [w.stump + ' stumps', w.log + ' logs', w.felled + ' windfalls', w.snag + ' snags'] : []),
+      ...(lidar
+        ? [
+            'LiDAR ' +
+              lidar.dates[0].slice(0, 4) +
+              ' · ' +
+              ((lidar.gapPixels * 100) / lidar.measuredPixels).toFixed(2) +
+              '% of measured area below 4 m',
+          ]
+        : []),
+    ].join(' · ')
+  }
   input('plot').disabled = mode === 'treegen'
   for (const field of ['drawing', 'shared', 'stand', 'branchlets'])
     input(field).parentElement!.hidden = !!plot || (field === 'shared' && !__INTEGRATIONS__.includes('shared'))
@@ -223,9 +281,15 @@ function updateLabels() {
   input('distance').min = plot ? '80' : '12'
   el('unpin').textContent = plot ? 'Use live reference' : 'Use mesh'
   el('guidance').textContent = plot
-    ? 'Synthetic hectare · BC VRI 2025 record ' +
+    ? 'Simulated hectare · BC VRI 2025 record ' +
       plot.featureId +
-      '. Species weights approximate the recorded mix. The adaptive trial adds stems within 220 m of the plot centre and reaches full detail at 120 m.' +
+      '. Species weights approximate the recorded mix.' +
+      (s.adaptive ? ' Density increases inside 220 m and reaches its maximum at 120 m.' : '') +
+      (hasFloor(s) ? ' Workers use photographic mode for visibility at this scale.' : '') +
+      (s.harvest ? ' Harvest and windthrow are hypothetical.' : '') +
+      (s.understorey
+        ? ' Shrubs and young conifers are shared. The native ground includes illustrative moss and herb patches.'
+        : '') +
       (s.competition
         ? ' Crown competition varies the live crown base with the height and distance of neighbours within 6 m. This is an experimental estimate.'
         : '')
@@ -240,7 +304,7 @@ function updateLabels() {
         ? ' m'
         : id === 'hour'
           ? ':00'
-          : id === 'exposure'
+          : id === 'exposure' || id.endsWith('EV')
             ? ' EV'
             : ['elevation', 'azimuth'].includes(id)
               ? '°'
@@ -254,16 +318,21 @@ function updateLabels() {
     ? pinned.name
     : plot
       ? mode === 'native'
-        ? s.competition
-          ? 'Standard crowns · 8 views'
-          : 'Fixed · 8 views'
+        ? hasFloor(s)
+          ? 'Original stand'
+          : s.competition
+            ? 'Standard crowns · 8 views'
+            : 'Fixed · 8 views'
         : 'Native · 8 views'
       : s.shared
         ? 'Shared mesh'
         : 'Native mesh'
   if (plot && mode === 'native')
     el('target').textContent =
-      (s.competition ? 'Competition' : s.adaptive ? 'Adaptive' : 'Fixed') + ' · ' + views + ' views'
+      (hasFloor(s) ? 'Landscape' : s.competition ? 'Competition' : s.adaptive ? 'Adaptive' : 'Fixed') +
+      ' · ' +
+      views +
+      ' views'
   input('stand').disabled = mode === 'treegen'
   input('branchlets').disabled = mode !== 'native' || s.shared
   input('branchlets').checked = s.shared || s.branchlets
@@ -277,7 +346,13 @@ function redraw() {
   if (s.plot && __INTEGRATIONS__.includes('shared') && !plotModels.length) return
   if (!pinned) {
     const referenceSettings =
-      s.plot && mode === 'native' ? (s.competition ? { ...s, competition: false } : { ...s, adaptive: false }) : s
+      s.plot && mode === 'native'
+        ? hasFloor(s)
+          ? { ...s, ...landscapeDefaults, floor: true }
+          : s.competition
+            ? { ...s, competition: false }
+            : { ...s, adaptive: false }
+        : s
     const v = front.draw(referenceSettings, s.plot ? 8 : 0, plotModels)
     el('cost').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
   }
@@ -361,7 +436,9 @@ async function mount() {
   const ticket = token
   if (s.plot && __INTEGRATIONS__.includes('shared')) {
     const url = new URL(withBase('/shared/bank/'), location.href)
-    const models = await Promise.all(stands[s.plot].mix.map((m) => loadModel(url, m.species, s.variant)))
+    const models = await Promise.all(
+      plotDrawings(s.plot, s.understorey).map((drawing) => loadModel(url, drawing, s.variant)),
+    )
     if (ticket !== token) return
     plotModels = models
   }
@@ -428,6 +505,7 @@ function refresh() {
 }
 input('plot').onchange = () => {
   const value = input('plot').value
+  Object.assign(s, landscapeDefaults)
   s.plot = value === 'tabor' || value === 'purden' ? value : null
   s.stand = s.shared = s.adaptive = s.competition = s.branchlets = false
   s.distance = s.plot ? 110 : 36
@@ -453,6 +531,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-value]
       mode = v
       if (mode === 'treegen') {
         if (s.plot) {
+          Object.assign(s, landscapeDefaults)
           s.plot = null
           s.adaptive = s.competition = false
           s.distance = 36
@@ -482,11 +561,51 @@ input('distance').onchange = () => {
   s.distance = Number(input('distance').value)
   start()
 }
-for (const k of ['stand', 'projected', 'branchlets', 'shared', 'adaptive', 'competition'] as const)
+for (const k of [
+  'stand',
+  'projected',
+  'branchlets',
+  'shared',
+  'adaptive',
+  'competition',
+  'understorey',
+  'lidar',
+  'harvest',
+  'floor',
+] as const)
   input(k).onchange = () => {
     s[k] = input(k).checked
+    if (!hasFloor(s)) {
+      s.canopyEV = s.groundEV = 0
+    }
     start()
   }
+input('age').onchange = () => {
+  s.age = Number(input('age').value)
+  start()
+}
+input('visibility').onchange = () => {
+  const hadGround = hasFloor(s)
+  s.visibility = Number(input('visibility').value)
+  if (!hasFloor(s)) {
+    s.canopyEV = s.groundEV = 0
+    sync()
+  }
+  if (worker && hadGround !== hasFloor(s)) start()
+  else refresh()
+}
+el('landscape').onclick = () => {
+  const active = s.harvest && s.lidar && s.understorey
+  Object.assign(s, landscapeDefaults)
+  if (!active) {
+    s.understorey = s.lidar = s.harvest = true
+    s.elevation = 26
+    s.distance = 132
+    s.azimuth = 0
+  }
+  unpin()
+  start()
+}
 for (const k of ['seed', 'recipe', 'transmission', 'opacity', 'roughness'])
   input(k).onchange = () => {
     try {
@@ -521,11 +640,19 @@ el('scene').onclick = () => save('lab-scene.json', fixture(s))
 el('report').onclick = () =>
   save('tree-lab.json', {
     settings: s,
+    habitat: habitatReport(fixture(s), s),
+    lighting: hasFloor(s)
+      ? {
+          canopyAndGround: mode === 'native' ? 'native candidate' : pinned ? 'inactive' : 'native reference',
+          workerExposure: mode === 'native' ? 'inactive' : mode,
+          visibilityKm: fixture(s).environment!.visibilityKm,
+        }
+      : undefined,
     plot: s.plot ? stands[s.plot] : undefined,
     nativeBank: plotModels.length && (mode === 'native' || !pinned) ? plotModels.map((m) => m.row) : undefined,
     mode,
     stats,
-    metrics,
+    metrics: metrics && hasFloor(s) ? { ...metrics, overlap: null, areaError: null } : metrics,
     run,
     rect,
     environment: fixture(s).environment,

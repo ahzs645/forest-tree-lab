@@ -52,6 +52,38 @@ npm run probe:stands -- worldgen cedar
 
 The probes save scene files, reports and measured PNGs in `artifacts/stands/`. They assert the current worker capabilities, stem counts, frame content and a changed image between densities. The native adaptive checks also export both sets of crowns. Actual browser screenshots of a worker canvas can miss a frame, so use its exported PNG.
 
+## Test a BC landscape
+
+Select a mixed stand, then **Try all layers**. This enables three independent trials at a distance of 132 m and elevation of 26°. **Clear layers** keeps this camera. To compare just one change, enable **Forest floor**, then toggle individual layers. In native mode the left pane keeps the original inventory with the same density and crown settings, a bare floor, clear air and neutral exposure. With a worker selected the left pane renders the same landscape as the worker using the native models. Both panes use the same camera unless the reference is pinned.
+
+- **LiDAR canopy** omits simulated mature stems where the highest measured return in a 1 m square is below 4 m. This includes low vegetation. It scales remaining heights against the local 5 m square's 90th percentile, preserving some seeded variation. Crown width follows the square root of the height change. **Explore the LiDAR sample** shows the north-up measurements. The viewer uses the original flat ground, seeded positions and fixed sun. It does not locate individual trees or estimate field canopy closure. The Purden sample crosses a VRI boundary. Feature 15934143 occupies 59.3% and feature 15935138 occupies 40.7%. We hold the centre profile constant across the hectare to isolate the canopy effect.
+- **Shrubs & regeneration** adds seeded shrub patches and young spruce and Douglas-fir to the shared tree table. Tabor reports 10% shrub cover at 1 m and 5% herb cover. Purden lacks these measurements. Its trial uses 6% shrubs at 1 m and a 3% herb parameter. These targets control placement probabilities. The native ground adds illustrative moss and herb tufts. The shrub form uses the protocol's aspen placeholder. Inspect **species substitutions** to see which drawing labels reach each worker. Worker shading, meshes and ground treatments can differ.
+- **Harvest & windthrow** simulates a cut with an irregular edge, a retained island, stumps, short logs, windfalls and snags. It exports the opening, terrain cover and treated wood tables. The 2, 8 and 15 year options vary the native ground and, with understorey enabled, the regeneration. Wood stays fixed. These are hypothetical scenarios, with no claim of a historical harvest, predicted recovery or decay.
+- **Canopy** controls native tree-layer exposure, including shrubs and seedlings. **Ground** controls the soil, herbs and wood. The native pass tags surfaces in the depth-tested frame and applies gain in approximate display gamma. **Visibility** varies atmospheric haze using depth. The three stock workers receive visibility and overall **Worker exposure**. The native sliders affect the live reference beside them. Landscapes request photographic mode because Nanite starts haze at 8 km in its standard VIA mode. Clear uses the protocol's 1,000 km setting. In landscape mode a tree silhouette score is undefined against the solid floor.
+
+With the viewer running, use the following probes. Append `tabor` or `purden` to limit a run to one site. The worker probes need the installed worker builds and WebGPU.
+
+```sh
+npm run probe:landscape -- native
+npm run probe:landscape -- worldgen
+npm run probe:landscape -- nanite
+npm run probe:landscape -- smartimposter
+```
+
+Each probe writes clear and 2 km frames, scene packages, route counts and measurements to `artifacts/landscapes/`. The native probe also compares the canopy and ground pixel sets, checks reset, and exports the layer sequence and a 15-year treatment. These probes verify scene delivery and a visible response. They cannot prove species accuracy or count every rendered piece of wood.
+
+### Rebuild the canopy samples
+
+Download the original LAZ files in [NOTICE.md](NOTICE.md) to one directory, preserving filenames. Use Python 3.11 or newer in an isolated environment.
+
+```sh
+python3 -m pip install 'laspy[lazrs]' numpy pyproj scipy
+python3 scripts/canopy.py /path/to/laz
+npm test
+```
+
+The script checks both SHA-256 digests, crops in UTM zone 10N and transforms points to BC Albers (EPSG 3153). Sample centres are (1228890, 992198) and (1266552, 999241) metres. It omits withheld and noise returns. It interpolates mean class 2 ground elevations from a buffered grid, rejecting pixels outside the interpolation hull or over 4 m from ground data. For each 1 m cell it saves a low-return mask. For each 5 m square with at least 20 measured cells it saves P90 height in decimetres, the count reaching 4 m, and the measured count. Rows run south to north. Unknowns leave the seeded inventory unchanged. Both samples have 10,000 measured cells.
+
 ## Compare multi-elevation cards
 
 Select one drawing and **Test depth**. The lab bakes 58 × 192 pixel orthographic cards at 0°, 25° and 55° elevation. Each test compares coverage against a direct mesh bake at 15°, 30°, 45°, 60° or 75° at a fixed +X bearing. Scores are silhouette intersection over union at 45% alpha. Compare a flat or depth-warped side view, a flat or depth-warped nearest capture, and the depth-warped capture immediately below the target elevation. Elevated captures widen the depth range to ±0.6 tree heights. A single surface cannot reveal hidden branches.

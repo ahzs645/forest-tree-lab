@@ -7,7 +7,9 @@ import { TREE_DRAWINGS, type ImpostorAtlas } from './pgmaps/impostor'
 import { fixture, station, type Settings } from './fixture'
 import { describe, restoreMesh, specimen } from './assets'
 import type { BankModel } from './bank'
-import { stands } from './stands'
+import { landscapePass } from './floor'
+import { hasFloor, plotDrawings } from './habitat'
+import { drawingSpecies } from './pgmaps/forest'
 
 // Pack one row per requested drawing. Each row uses the selected variant.
 type Asset = Pick<ReturnType<typeof specimen>, 'drawing' | 'mesh'>
@@ -50,10 +52,14 @@ let lastAtlas: { key: string; value: ImpostorAtlas } | undefined
 function cards(s: Settings, views: number, key: string, models: BankModel[]) {
   if (lastAtlas?.key === key) return lastAtlas.value
   const assets = s.plot
-    ? stands[s.plot].mix.map(({ species }, i) => {
+    ? plotDrawings(s.plot, s.understorey).map((species, i) => {
         if (!models.length) return specimen(species, s.variant, true)
         const model = models[i]
-        if (model.row.drawing !== species || model.row.species !== species || model.row.variant !== s.variant)
+        if (
+          model.row.drawing !== species ||
+          model.row.species !== drawingSpecies(species) ||
+          model.row.variant !== s.variant
+        )
           throw Error('Invalid bank drawing for ' + describe(species).label)
         return { drawing: species, mesh: restoreMesh(model) }
       })
@@ -71,6 +77,7 @@ export function native(canvas: HTMLCanvasElement) {
   function point(x: number, y: number) {
     return new MercatorCoordinate(origin.x + x * unit, origin.y - y * unit).toLngLat()
   }
+  let floor: ReturnType<typeof landscapePass> | undefined
   let key = '',
     layer: ReturnType<typeof createTreeLayer> | undefined
   function draw(s: Settings, views: number, models: BankModel[] = []) {
@@ -78,9 +85,15 @@ export function native(canvas: HTMLCanvasElement) {
     const t = performance.now()
     const scene = fixture(s),
       [x, y, z] = scene.camera.position
-    const id = [s.plot ?? s.drawing, s.variant, s.branchlets, s.shared, views, ...models.map((m) => m.row.sha256)].join(
-      '/',
-    )
+    const id = [
+      s.plot ?? s.drawing,
+      s.understorey,
+      s.variant,
+      s.branchlets,
+      s.shared,
+      views,
+      ...models.map((m) => m.row.sha256),
+    ].join('/')
     const rebuild = key !== id
     if (rebuild) {
       layer?.onRemove()
@@ -128,18 +141,32 @@ export function native(canvas: HTMLCanvasElement) {
     matrix.premultiply(cam.matrixWorldInverse).premultiply(cam.projectionMatrix)
     const g = gl!
     g.viewport(0, 0, canvas.width, canvas.height)
-    g.clearColor(0.85, 0.89, 0.86, 1)
-    g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT)
+    const landscape = hasFloor(s)
+    let groundTriangles = 0
+    if (landscape) {
+      floor ??= landscapePass(g)
+      groundTriangles = floor.begin(scene, s, cam)
+    } else {
+      g.clearColor(0.85, 0.89, 0.86, 1)
+      g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT)
+    }
     layer!.render(g, { modelViewProjectionMatrix: matrix.elements })
+    if (landscape) floor!.finish(scene, s, cam)
     const pixel = new Uint8Array(4)
     g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, pixel)
     const error = g.getError()
     if (error) throw Error('WebGL error ' + error)
-    return { ms: performance.now() - t, rebuild, triangles: layer!.trianglesPerTree * trees.length }
+    return {
+      ms: performance.now() - t,
+      rebuild,
+      groundTriangles,
+      triangles: layer!.trianglesPerTree * trees.length + groundTriangles,
+    }
   }
   return {
     draw,
     dispose() {
+      floor?.dispose()
       layer?.onRemove()
       gl!.getExtension('WEBGL_lose_context')?.loseContext()
     },

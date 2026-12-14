@@ -1,10 +1,12 @@
+import { applyHabitat, landscapeDefaults, hasFloor } from './habitat'
 import { stands, densityTarget, mixedTrees, mixedId, type Plot } from './stands'
 import { describe } from './assets'
 import { PACKAGE_SPECIES_IDS, isBroadleaf, mulberry32, type TreeDrawingId } from './pgmaps/forest'
 import { SCENE_TREE_FIELDS } from './pgmaps/sceneComponents'
 import type { ScenePackage } from './pgmaps/scenePackage'
 import { engineEnvironment, DEFAULT_ENGINE_ENVIRONMENT } from './pgmaps/externalRenderers'
-export interface Settings {
+type LandscapeSettings = typeof landscapeDefaults
+export interface Settings extends LandscapeSettings {
   drawing: TreeDrawingId
   variant: number
   distance: number
@@ -21,6 +23,7 @@ export interface Settings {
   projected: boolean
 }
 export const initial: Settings = {
+  ...landscapeDefaults,
   drawing: 'pine',
   variant: 0,
   distance: 36,
@@ -87,12 +90,16 @@ export function fixture(s: Settings): ScenePackage {
       time: String(s.hour).padStart(2, '0') + ':00',
       timeZone: 'America/Vancouver',
       exposureStops: s.exposure,
+      // VIA mode delays aerial perspective until 8 km in Nanite. A
+      // landscape trial needs the same requested visibility at plot scale.
+      look: hasFloor(s) ? 'photo' : DEFAULT_ENGINE_ENVIRONMENT.look,
+      ...(s.plot && s.visibility ? { visibilityKm: s.visibility } : {}),
     },
     station,
     now,
   )
   const size = 65 * 65
-  return {
+  const scene: ScenePackage = {
     format: 'pgmaps-forest-scene',
     version: 1,
     createdAt: now.toISOString(),
@@ -139,4 +146,6 @@ export function fixture(s: Settings): ScenePackage {
     },
     environment,
   }
+  if (s.plot && hasFloor(s)) applyHabitat(scene, s, s.plot)
+  return scene
 }

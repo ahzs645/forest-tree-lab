@@ -53,7 +53,7 @@ export function external(
   function update(next: Settings) {
     last = { ...next }
     if (!ready || failed) return
-    const light = sent.hour !== next.hour || sent.exposure !== next.exposure
+    const light = sent.hour !== next.hour || sent.exposure !== next.exposure || sent.visibility !== next.visibility
     const pose = sent.azimuth !== next.azimuth || sent.elevation !== next.elevation || sent.distance !== next.distance
     if (!light && !pose) return
     sent = last
@@ -75,12 +75,21 @@ export function external(
     }
     if (m.type === 'pgmaps-engine-hello') {
       caps = m.accepts ?? []
+      // In Worldgen any sky URL parameter (including cloudCover=0)
+      // overrides the entire scene environment. Supply the full initial
+      // light before the scene so the very first frame uses the lab sun.
+      if (id === 'worldgen' && s.plot) engine.channel.post(scene.environment!)
       const adapted = workerScene(scene, caps, id, !!shared)
       const routes = treeRoutes(scene.trees, adapted.trees, caps)
       stats({ routes })
       const first = routes.stand[0]
       route = s.plot
-        ? routes.count + ' trees · ' + routes.stand.length + ' species · ' + routes.substituted + ' substitutions'
+        ? routes.count +
+          (s.understorey ? ' stems and patches · ' : ' trees · ') +
+          routes.stand.length +
+          (s.understorey ? ' forms · ' : ' species · ') +
+          routes.substituted +
+          ' substitutions'
         : first.sent + (routes.substituted ? ' (species fallback)' : '')
       if (!shared && !adapted.trees.fields.includes('form') && scene.trees.data[10]) route += ' · mature fallback'
       if (caps.includes('packed-arrays')) {

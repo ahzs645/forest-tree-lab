@@ -38,6 +38,21 @@
         <label id="competitionToggle" class="check" hidden
           ><input type="checkbox" id="competition" />Crown competition</label
         >
+        <div id="layers" hidden>
+          <h2>Landscape trials</h2>
+          <label class="check"><input type="checkbox" id="floor" />Forest floor</label>
+          <label class="check"><input type="checkbox" id="lidar" />LiDAR canopy</label>
+          <label class="check"><input type="checkbox" id="understorey" />Shrubs &amp; regeneration</label>
+          <label class="check"><input type="checkbox" id="harvest" />Harvest &amp; windthrow</label>
+          <label id="cutAge" hidden
+            >Years since harvest<select id="age">
+              <option value="2">2 years</option>
+              <option value="8">8 years</option>
+              <option value="15">15 years</option>
+            </select></label
+          >
+          <button id="landscape">Try all layers</button>
+        </div>
         <label>BC drawing<select id="drawing"></select></label>
         <p id="identity"></p>
         <div class="row" id="variant">
@@ -58,6 +73,24 @@
         <label
           >Worker exposure <output></output><input id="exposure" type="range" min="-1" max="2" step=".1" value="0"
         /></label>
+        <div id="lighting" hidden>
+          <label
+            >Visibility<select id="visibility">
+              <option value="0">Clear</option>
+              <option value="10">10 km</option>
+              <option value="5">5 km</option>
+              <option value="2">2 km</option>
+              <option value="1">1 km</option>
+            </select></label
+          >
+          <label
+            >Canopy <output></output><input id="canopyEV" type="range" min="-2" max="2" step=".25" value="0"
+          /></label>
+          <label
+            >Ground <output></output><input id="groundEV" type="range" min="-2" max="2" step=".25" value="0"
+          /></label>
+          <p id="lightNote"></p>
+        </div>
         <div class="row"><button id="reset">Reset</button><button id="far">Far stand</button></div>
       </aside>
       <article>
@@ -123,6 +156,32 @@
           ><button id="png">PNG ↓</button><button id="scene">Scene ↓</button>
         </div>
         <div id="scores"></div>
+        <div id="habitat" hidden></div>
+        <details id="sample" hidden>
+          <summary>Explore the LiDAR sample</summary>
+          <div class="sampleBody">
+            <canvas
+              id="canopyMap"
+              width="400"
+              height="400"
+              aria-label="North-up map of sampled canopy heights, gaps and the optional simulated harvest boundary"
+            ></canvas>
+            <div>
+              <b id="sampleValue"></b>
+              <div class="ramp"></div>
+              <div class="scale"><span>0 m</span><span>16 m</span><span>32 m+</span></div>
+              <p id="purdenBoundary" hidden>
+                The dashed line separates two inventory polygons. The centre polygon covers 59.3% of this hectare. Its
+                species mix is used throughout the trial.
+              </p>
+              <p>
+                Each 5 m square shows the 90th percentile of canopy height. Gold pixels mark 1 m samples below 4 m.
+                White outlines mark a simulated cut and retained patch when harvest is enabled.
+              </p>
+              <p>Heights are relative to classified ground. Species and stem positions are simulated.</p>
+            </div>
+          </div>
+        </details>
         <p id="guidance">
           Drag over the right view to compare a matching patch. Pin a worker to compare with another engine under the
           same camera. All stands here are synthetic.
