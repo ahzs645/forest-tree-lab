@@ -1,3 +1,4 @@
+import { treeRoutes } from './routes'
 import { selectedModel } from './assets'
 import { startEngineWorker } from './pgmaps/engineChannel'
 import { sceneForEngine, ACCEPTS_STAND_FIELDS } from './pgmaps/sceneComponents'
@@ -22,6 +23,8 @@ export function external(
   const scene = fixture(s),
     start = performance.now()
   const params = new URLSearchParams()
+  // Match the clear-sky plot from the first frame, before the worker receives the scene.
+  if (id === 'worldgen' && s.plot) params.set('cloudCover', '0')
   if (id === 'worldgen' && s.projected) params.set('treePixels', '100')
   if (id === 'worldgen' && new URLSearchParams(location.search).has('smallPreview')) params.set('smallPreview', '1')
 
@@ -73,8 +76,12 @@ export function external(
     if (m.type === 'pgmaps-engine-hello') {
       caps = m.accepts ?? []
       const adapted = workerScene(scene, caps, id, !!shared)
-      const actual = adapted.trees.species[adapted.trees.data[3]]
-      route = actual === scene.trees.species[scene.trees.data[3]] ? actual : actual + ' (species fallback)'
+      const routes = treeRoutes(scene.trees, adapted.trees, caps)
+      stats({ routes })
+      const first = routes.stand[0]
+      route = s.plot
+        ? routes.count + ' trees · ' + routes.stand.length + ' species · ' + routes.substituted + ' substitutions'
+        : first.sent + (routes.substituted ? ' (species fallback)' : '')
       if (!shared && !adapted.trees.fields.includes('form') && scene.trees.data[10]) route += ' · mature fallback'
       if (caps.includes('packed-arrays')) {
         const p = packScene(adapted, { narrow: caps.includes('packed-arrays-v2') })

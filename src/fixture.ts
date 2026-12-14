@@ -1,3 +1,4 @@
+import { stands, densityTarget, mixedTrees, mixedId, type Plot } from './stands'
 import { describe } from './assets'
 import { PACKAGE_SPECIES_IDS, isBroadleaf, mulberry32, type TreeDrawingId } from './pgmaps/forest'
 import { SCENE_TREE_FIELDS } from './pgmaps/sceneComponents'
@@ -10,6 +11,9 @@ export interface Settings {
   azimuth: number
   elevation: number
   hour: number
+  plot: Plot | null
+  adaptive: boolean
+  competition: boolean
   stand: boolean
   shared: boolean
   branchlets: boolean
@@ -23,6 +27,9 @@ export const initial: Settings = {
   azimuth: 0,
   elevation: 0,
   hour: 13,
+  plot: null,
+  adaptive: false,
+  competition: false,
   stand: false,
   shared: false,
   branchlets: false,
@@ -31,6 +38,8 @@ export const initial: Settings = {
 }
 export const station = { lng: -122.75, lat: 53.9, elevationMeters: 600 }
 export function fixture(s: Settings): ScenePackage {
+  if (s.plot && s.shared) throw Error('Shared geometry requires a single drawing.')
+  const plot = s.plot && stands[s.plot]
   const asset = describe(s.drawing),
     h = asset.form === 'shrub' ? 3 : asset.form === 'young' ? 8 : 22
   const d = s.distance,
@@ -58,8 +67,12 @@ export function fixture(s: Settings): ScenePackage {
       0,
     )
   }
-  add(0, 0, h)
-  if (s.stand) {
+  if (s.plot) {
+    const count = densityTarget(s.plot, s.adaptive, d)
+    for (let i = 0; i < count; i++) ids.push(mixedId(s.plot, i))
+    data.push(...mixedTrees(s.plot, count, species, s.competition))
+  } else add(0, 0, h)
+  if (!s.plot && s.stand) {
     for (let j = 0; j < 15; j++)
       for (let i = -16; i <= 16; i++) {
         if (!i && !j) continue
@@ -102,9 +115,23 @@ export function fixture(s: Settings): ScenePackage {
     water: [],
     roadScars: [],
     debris: { fields: ['x', 'y', 'z', 'footprint'], count: 0, data: [] },
-    notes: ['Synthetic flat stand for renderer calibration only.'],
+    notes: [
+      'Synthetic flat stand for renderer calibration only.',
+      ...(plot
+        ? [
+            plot.name + ' · BC VRI 2025 feature ' + plot.featureId + ' · ' + plot.bec + ' · one hectare · seed 734',
+            'Species percentages used as drawing weights. All stem locations are simulated.',
+            ...(s.competition ? ['Experimental live crown bases from neighbour height and distance.'] : []),
+            s.adaptive ? 'Distance-dependent density trial' : 'Fixed density reference',
+          ]
+        : []),
+    ],
     camera: {
-      position: [-d * Math.sin(a) * Math.cos(e), -d * Math.cos(a) * Math.cos(e), 600 + h / 2 + d * Math.sin(e)],
+      position: [
+        -d * Math.sin(a) * Math.cos(e),
+        -d * Math.cos(a) * Math.cos(e),
+        station.elevationMeters + (plot ? 14.5 : h / 2) + d * Math.sin(e),
+      ],
       bearingDegrees: s.azimuth,
       pitchDegrees: -s.elevation,
       verticalFovDegrees: 40,

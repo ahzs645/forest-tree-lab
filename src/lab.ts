@@ -1,4 +1,6 @@
-import { loadModel } from './bank'
+import { loadModel, type BankModel } from './bank'
+import { stands } from './stands'
+import { treeRoutes, type TreeRoutes } from './routes'
 import { withBase } from './url'
 import { drawings, describe, installBankModel, selectedModel } from './assets'
 import { initial, fixture, type Settings } from './fixture'
@@ -47,12 +49,49 @@ let metrics: ReturnType<typeof compare> | undefined,
   run: unknown,
   blink = 0,
   box: HTMLDivElement | undefined
-const label = () => describe(s.drawing).label
+const label = () => (s.plot ? stands[s.plot].name : describe(s.drawing).label)
+let plotModels: BankModel[] = []
+function displayRoutes(routes: TreeRoutes) {
+  el('routing').hidden = false
+  const changes = routes.catalogue.filter((r) => r.requested !== r.sent)
+  el('routeSummary').textContent =
+    routes.count.toLocaleString() +
+    (routes.count === 1 ? ' tree · ' : ' trees · ') +
+    routes.substituted +
+    (routes.substituted === 1 ? ' species substitution in this scene' : ' species substitutions in this scene')
+  el('provenance').textContent = s.shared
+    ? 'One shared drawing. The model hash is recorded separately from species labels.'
+    : mode === 'native'
+      ? plotModels.length
+        ? 'Native cards baked from verified bank meshes.'
+        : 'Native PGMaps drawings.'
+      : 'Species labels sent to the worker. The renderer selects geometry and variants.'
+  el('routeList').replaceChildren(
+    ...routes.stand.map((row) => {
+      const node = document.createElement('span')
+      node.textContent =
+        describe(row.requested).label +
+        (row.sent === row.requested ? '' : ' → ' + describe(row.sent).label) +
+        ' × ' +
+        row.count
+      return node
+    }),
+  )
+  el('compatibility').textContent = changes.length
+    ? 'Full catalogue check · ' +
+      changes.length +
+      ' of ' +
+      routes.catalogue.length +
+      ' species would be substituted. ' +
+      changes.map((r) => describe(r.requested).label + ' → ' + describe(r.sent).label).join(' · ')
+    : 'Full catalogue check · All ' + routes.catalogue.length + ' species labels are supported.'
+}
 function status(msg: string, ok = true) {
   available = ok
   el('status').textContent = msg
   el('status').className = ok ? '' : 'error'
-  for (const id of ['pin', 'measure', 'blink', 'glb', 'canopy', 'png']) (el(id) as HTMLButtonElement).disabled = !ok
+  for (const id of ['pin', 'measure', 'blink', 'glb', 'canopy', 'png', 'report'])
+    (el(id) as HTMLButtonElement).disabled = !ok
 }
 function failure(e: unknown) {
   status(String(e), false)
@@ -152,7 +191,10 @@ function setActive(id: string, value: unknown) {
 }
 const controls = ['distance', 'azimuth', 'elevation', 'hour', 'exposure'] as const
 function sync() {
-  input('drawing').value = label()
+  input('drawing').value = describe(s.drawing).label
+  input('plot').value = s.plot ?? ''
+  input('adaptive').checked = s.adaptive
+  input('competition').checked = s.competition
   for (const field of controls) input(field).value = String(s[field])
   for (const field of ['stand', 'projected', 'branchlets', 'shared'] as const) input(field).checked = s[field]
   for (const id of ['variant', 'views', 'modes'])
@@ -161,8 +203,33 @@ function sync() {
 function updateLabels() {
   const scene = fixture(s)
   const asset = describe(s.drawing)
-  el('title').textContent = asset.label
-  el('identity').textContent = asset.botanicalName ?? 'Alder and willow form'
+  const plot = s.plot && stands[s.plot]
+  el('title').textContent = label()
+  el('identity').textContent = plot
+    ? plot.bec +
+      ' · ' +
+      plot.age +
+      ' years · ' +
+      plot.closure +
+      '% closure · ' +
+      plot.stems.toLocaleString() +
+      ' stems/ha'
+    : (asset.botanicalName ?? 'Alder and willow form')
+  el('adaptiveToggle').hidden = el('competitionToggle').hidden = !plot
+  input('plot').disabled = mode === 'treegen'
+  for (const field of ['drawing', 'shared', 'stand', 'branchlets'])
+    input(field).parentElement!.hidden = !!plot || (field === 'shared' && !__INTEGRATIONS__.includes('shared'))
+  el('sweep').hidden = el('depth').hidden = !!plot
+  input('distance').min = plot ? '80' : '12'
+  el('unpin').textContent = plot ? 'Use live reference' : 'Use mesh'
+  el('guidance').textContent = plot
+    ? 'Synthetic hectare · BC VRI 2025 record ' +
+      plot.featureId +
+      '. Species weights approximate the recorded mix. The adaptive trial adds stems within 220 m of the plot centre and reaches full detail at 120 m.' +
+      (s.competition
+        ? ' Crown competition varies the live crown base with the height and distance of neighbours within 6 m. This is an experimental estimate.'
+        : '')
+    : 'Drag over the right view to compare a matching patch. Pin a worker to compare with another engine under the same camera. All stands here are synthetic.'
   el('sun').textContent =
     '21 June · ' + s.hour + ':00 PDT · Sun ' + scene.environment!.sunPosition.elevationDegrees.toFixed(1) + '°'
   for (const id of [...controls, 'roughness', 'transmission', 'opacity']) {
@@ -183,7 +250,20 @@ function updateLabels() {
   el('worldControls').hidden = mode !== 'worldgen'
   el('generator').hidden = mode !== 'treegen'
   el('target').textContent = mode === 'native' ? views + '-view card' : el('modes').querySelector('.on')!.textContent
-  el('source').textContent = pinned ? pinned.name : s.shared ? 'Shared mesh' : 'Native mesh'
+  el('source').textContent = pinned
+    ? pinned.name
+    : plot
+      ? mode === 'native'
+        ? s.competition
+          ? 'Standard crowns · 8 views'
+          : 'Fixed · 8 views'
+        : 'Native · 8 views'
+      : s.shared
+        ? 'Shared mesh'
+        : 'Native mesh'
+  if (plot && mode === 'native')
+    el('target').textContent =
+      (s.competition ? 'Competition' : s.adaptive ? 'Adaptive' : 'Fixed') + ' · ' + views + ' views'
   input('stand').disabled = mode === 'treegen'
   input('branchlets').disabled = mode !== 'native' || s.shared
   input('branchlets').checked = s.shared || s.branchlets
@@ -194,13 +274,19 @@ function redraw() {
   resetMetrics()
   updateLabels()
   const t = performance.now()
+  if (s.plot && __INTEGRATIONS__.includes('shared') && !plotModels.length) return
   if (!pinned) {
-    const v = front.draw(s, 0)
+    const referenceSettings =
+      s.plot && mode === 'native' ? (s.competition ? { ...s, competition: false } : { ...s, adaptive: false }) : s
+    const v = front.draw(referenceSettings, s.plot ? 8 : 0, plotModels)
     el('cost').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
   }
   if (back) {
-    const v = back.draw(s, views)
-    stats = { ...v, views, sharedModel: selectedModel(s)?.row }
+    const v = back.draw(s, views, plotModels)
+    const trees = fixture(s).trees
+    const routes = treeRoutes(trees, trees)
+    displayRoutes(routes)
+    stats = { ...v, views, routes, sharedModel: selectedModel(s)?.row }
     el('timing').textContent = v.triangles.toLocaleString() + ' tris · ' + v.ms.toFixed(1) + ' ms'
     status(
       (s.shared ? 'Shared geometry · ' : 'PGMaps tree layer · ') +
@@ -264,6 +350,8 @@ async function mount() {
   dispose()
   resetMetrics()
   stats = {}
+  plotModels = []
+  el('routing').hidden = true
   sync()
   updateLabels()
   delete el('timing').dataset.exposure
@@ -271,6 +359,12 @@ async function mount() {
   el('timing').textContent = ''
   status('Preparing ' + mode + '…', false)
   const ticket = token
+  if (s.plot && __INTEGRATIONS__.includes('shared')) {
+    const url = new URL(withBase('/shared/bank/'), location.href)
+    const models = await Promise.all(stands[s.plot].mix.map((m) => loadModel(url, m.species, s.variant)))
+    if (ticket !== token) return
+    plotModels = models
+  }
   if (s.shared) {
     const model = await loadModel(new URL(withBase('/shared/bank/'), location.href), s.drawing, s.variant)
     if (ticket !== token) return
@@ -297,6 +391,16 @@ async function mount() {
   } else {
     worker = external(right, mode, s, status, (m) => {
       stats = { ...stats, ...m }
+      if (m.routes) displayRoutes(m.routes as TreeRoutes)
+      const geometry = m.representation as { components: number; binnedTrees: number } | undefined
+      if (mode === 'nanite' && !s.shared && geometry) {
+        el('provenance').textContent =
+          'Nanite reports ' +
+          geometry.components.toLocaleString() +
+          ' simplified crown shapes and ' +
+          geometry.binnedTrees.toLocaleString() +
+          ' mesh trees. These counts are independent of species substitutions.'
+      }
       if (m.drawn != null) {
         el('timing').dataset.frames = 'true'
         const sun = m.sun as { exposure?: number } | undefined
@@ -322,6 +426,15 @@ function refresh() {
     failure(e)
   }
 }
+input('plot').onchange = () => {
+  const value = input('plot').value
+  s.plot = value === 'tabor' || value === 'purden' ? value : null
+  s.stand = s.shared = s.adaptive = s.competition = s.branchlets = false
+  s.distance = s.plot ? 110 : 36
+  s.azimuth = s.elevation = 0
+  unpin()
+  start()
+}
 for (const a of drawings) el('drawing').append(new Option(a.label, a.label))
 input('drawing').onchange = () => {
   const a = drawings.find((a) => a.label === input('drawing').value)
@@ -339,6 +452,12 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-value]
     if (b.parentElement!.id === 'modes') {
       mode = v
       if (mode === 'treegen') {
+        if (s.plot) {
+          s.plot = null
+          s.adaptive = s.competition = false
+          s.distance = 36
+          unpin()
+        }
         s.stand = false
         s.shared = false
       }
@@ -349,10 +468,21 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-value]
   }
 for (const field of controls)
   input(field).oninput = () => {
+    if (field === 'distance' && s.adaptive && worker) {
+      input(field).parentElement!.querySelector('output')!.textContent = input(field).value + ' m'
+      return
+    }
     s[field] = Number(input(field).value)
     refresh()
   }
-for (const k of ['stand', 'projected', 'branchlets', 'shared'] as const)
+// A different adaptive distance can change the inventory. Repost the whole
+// plot on release, never a camera-only update with stale trees.
+input('distance').onchange = () => {
+  if (!s.adaptive || !worker) return
+  s.distance = Number(input('distance').value)
+  start()
+}
+for (const k of ['stand', 'projected', 'branchlets', 'shared', 'adaptive', 'competition'] as const)
   input(k).onchange = () => {
     s[k] = input(k).checked
     start()
@@ -380,7 +510,7 @@ el('reset').onclick = () => {
   start()
 }
 el('far').onclick = () => {
-  s.stand = mode !== 'treegen'
+  s.stand = !s.plot && mode !== 'treegen'
   s.distance = 280
   s.hour = 7
   s.elevation = 0
@@ -391,6 +521,8 @@ el('scene').onclick = () => save('lab-scene.json', fixture(s))
 el('report').onclick = () =>
   save('tree-lab.json', {
     settings: s,
+    plot: s.plot ? stands[s.plot] : undefined,
+    nativeBank: plotModels.length && (mode === 'native' || !pinned) ? plotModels.map((m) => m.row) : undefined,
     mode,
     stats,
     metrics,
@@ -411,7 +543,7 @@ el('png').onclick = () =>
   attempt(() => {
     const canvas = measured ?? snapshot(current()).canvas
     canvas.toBlob((blob) => {
-      if (blob) save(mode + '-' + s.drawing + '.png', blob)
+      if (blob) save(mode + '-' + (s.plot ?? s.drawing) + '.png', blob)
     })
   })
 el('canopy').onclick = () =>
@@ -504,11 +636,18 @@ el('depth').onclick = () =>
   attempt(() => {
     run = depthTrial(s)
     el('results').textContent =
-      'One tree · fixed +X bearing · flat vs depth-warped overlap\n' +
+      'Silhouette overlap · flat / depth / nearest flat / nearest depth / lower depth\n' +
       (run as ReturnType<typeof depthTrial>)
-        .map((r) => r.angle + '°    ' + (r.flat * 100).toFixed(1) + '%    ' + (r.depth * 100).toFixed(1) + '%')
+        .map(
+          (r) =>
+            r.angle +
+            '°    ' +
+            [r.flat, r.depth, r.multiFlat, r.multiDepth, r.lowerDepth]
+              .map((n) => (100 * n).toFixed(1) + '%')
+              .join('    '),
+        )
         .join('\n') +
-      '\nOne visible surface per pixel. Hidden branches remain unknown.'
+      '\nFixed +X bearing. Captures at 0°, 25° and 55°. Lower uses the next angle below the camera. Hidden branches remain unknown.'
   })
 el('sweep').onclick = async () => {
   try {

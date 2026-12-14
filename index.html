@@ -26,7 +26,18 @@
     </header>
     <main>
       <aside>
-        <h2>Specimen</h2>
+        <h2>Stand</h2>
+        <label
+          >Scene<select id="plot">
+            <option value="">Single species</option>
+            <option value="tabor">Tabor Mountain</option>
+            <option value="purden">Purden Lake</option>
+          </select></label
+        >
+        <label id="adaptiveToggle" class="check" hidden><input type="checkbox" id="adaptive" />Adaptive density</label>
+        <label id="competitionToggle" class="check" hidden
+          ><input type="checkbox" id="competition" />Crown competition</label
+        >
         <label>BC drawing<select id="drawing"></select></label>
         <p id="identity"></p>
         <div class="row" id="variant">
@@ -99,6 +110,12 @@
           </figure>
         </div>
         <p role="status" id="status"></p>
+        <details id="routing" hidden>
+          <summary id="routeSummary"></summary>
+          <p id="provenance"></p>
+          <div id="routeList"></div>
+          <p id="compatibility"></p>
+        </details>
         <div class="row">
           <button id="pin">Pin right as reference</button><button id="unpin" disabled>Use mesh</button
           ><button id="measure">Measure patch</button><button id="canopy">Canopy strip</button

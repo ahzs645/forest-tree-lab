@@ -3,26 +3,33 @@ import { PerspectiveCamera, Matrix4 } from 'three'
 import { createTreeLayer } from './pgmaps/treeLayer'
 import { treeSunDirection, type TreeInstance } from './pgmaps/forest'
 import { bakeTreeView } from './pgmaps/impostorBake'
-import type { ImpostorAtlas } from './pgmaps/impostor'
+import { TREE_DRAWINGS, type ImpostorAtlas } from './pgmaps/impostor'
 import { fixture, station, type Settings } from './fixture'
-import { specimen } from './assets'
+import { describe, restoreMesh, specimen } from './assets'
+import type { BankModel } from './bank'
+import { stands } from './stands'
 
-// A compact one-drawing atlas for the production shader. Only the requested
-// variant is packed. No change to the application's atlas layout or seeds.
-function atlasFor(asset: ReturnType<typeof specimen>, views: number): ImpostorAtlas {
+// Pack one row per requested drawing. Each row uses the selected variant.
+type Asset = Pick<ReturnType<typeof specimen>, 'drawing' | 'mesh'>
+function atlasFor(assets: Asset[], views: number): ImpostorAtlas {
   const cellWidth = 58,
     cellHeight = 192,
-    width = views * cellWidth
-  const sheet = () => ({ width, height: cellHeight, data: new Uint8ClampedArray(width * cellHeight * 4) })
+    width = views * cellWidth,
+    height = assets.length * cellHeight
+  const sheet = () => ({ width, height, data: new Uint8ClampedArray(width * height * 4) })
   const image = sheet(),
     surface = sheet()
-  for (let i = 0; i < views; i++) {
-    const v = bakeTreeView(asset.mesh, asset.drawing, (2 * Math.PI * i) / views, cellWidth, cellHeight)
-    for (let y = 0; y < cellHeight; y++) {
-      const start = y * cellWidth * 4,
-        offset = (y * width + i * cellWidth) * 4
-      image.data.set(v.colour.subarray(start, start + cellWidth * 4), offset)
-      surface.data.set(v.surface.subarray(start, start + cellWidth * 4), offset)
+  const speciesRow = {} as ImpostorAtlas['speciesRow']
+  for (const [row, asset] of assets.entries()) {
+    speciesRow[asset.drawing] = row
+    for (let i = 0; i < views; i++) {
+      const v = bakeTreeView(asset.mesh, asset.drawing, (2 * Math.PI * i) / views, cellWidth, cellHeight)
+      for (let y = 0; y < cellHeight; y++) {
+        const start = y * cellWidth * 4,
+          offset = ((row * cellHeight + y) * width + i * cellWidth) * 4
+        image.data.set(v.colour.subarray(start, start + cellWidth * 4), offset)
+        surface.data.set(v.surface.subarray(start, start + cellWidth * 4), offset)
+      }
     }
   }
   return {
@@ -31,12 +38,29 @@ function atlasFor(asset: ReturnType<typeof specimen>, views: number): ImpostorAt
     cellWidth,
     cellHeight,
     columns: views,
-    rows: 1,
+    rows: assets.length,
     azimuths: views,
     blocks: 1,
-    speciesRow: { [asset.drawing]: 0 } as ImpostorAtlas['speciesRow'],
-    speciesBlock: { [asset.drawing]: 0 } as ImpostorAtlas['speciesBlock'],
+    speciesRow,
   }
+}
+
+// One CPU atlas can supply both panes. The GL resources belong to their own contexts.
+let lastAtlas: { key: string; value: ImpostorAtlas } | undefined
+function cards(s: Settings, views: number, key: string, models: BankModel[]) {
+  if (lastAtlas?.key === key) return lastAtlas.value
+  const assets = s.plot
+    ? stands[s.plot].mix.map(({ species }, i) => {
+        if (!models.length) return specimen(species, s.variant, true)
+        const model = models[i]
+        if (model.row.drawing !== species || model.row.species !== species || model.row.variant !== s.variant)
+          throw Error('Invalid bank drawing for ' + describe(species).label)
+        return { drawing: species, mesh: restoreMesh(model) }
+      })
+    : [specimen(s.drawing, s.variant, s.branchlets, s.shared)]
+  const value = atlasFor(assets, views)
+  lastAtlas = { key, value }
+  return value
 }
 
 export function native(canvas: HTMLCanvasElement) {
@@ -49,22 +73,28 @@ export function native(canvas: HTMLCanvasElement) {
   }
   let key = '',
     layer: ReturnType<typeof createTreeLayer> | undefined
-  function draw(s: Settings, views: number) {
+  function draw(s: Settings, views: number, models: BankModel[] = []) {
     if (gl!.isContextLost()) throw Error('Lost the WebGL context. Reload this page.')
     const t = performance.now()
     const scene = fixture(s),
       [x, y, z] = scene.camera.position
-    const id = [s.drawing, s.variant, s.branchlets, s.shared, views].join('/')
+    const id = [s.plot ?? s.drawing, s.variant, s.branchlets, s.shared, views, ...models.map((m) => m.row.sha256)].join(
+      '/',
+    )
     const rebuild = key !== id
     if (rebuild) {
       layer?.onRemove()
-      const asset = specimen(s.drawing, s.variant, s.branchlets, s.shared)
-      layer = createTreeLayer(
-        'lab',
-        views
-          ? { style: 'billboard', look: 'lit', atlas: atlasFor(asset, views) }
-          : { style: 'solid', mesh: asset.mesh, look: 'lit', palette: asset.palette },
-      )
+      if (views)
+        layer = createTreeLayer('lab', {
+          style: 'billboard',
+          look: 'lit',
+          atlas: cards(s, views, id, models),
+          crownBaseOf: (drawing) => TREE_DRAWINGS[drawing].crownBase,
+        })
+      else {
+        const asset = specimen(s.drawing, s.variant, s.branchlets, s.shared)
+        layer = createTreeLayer('lab', { style: 'solid', mesh: asset.mesh, look: 'lit', palette: asset.palette })
+      }
       layer.onAdd(null, gl!)
       if (layer.error) throw Error(layer.error)
       key = id
@@ -78,6 +108,7 @@ export function native(canvas: HTMLCanvasElement) {
         species: species[data[i + 3]],
         heightMeters: data[i + 4],
         slenderness: data[i + 5] / data[i + 4],
+        crownBase: s.plot && s.competition ? data[i + 7] : undefined,
         tone: data[i + 6],
         form: data[i + 10] === 1 ? 'young' : data[i + 10] === 2 ? 'shrub' : undefined,
         variant: s.variant,
@@ -89,7 +120,7 @@ export function native(canvas: HTMLCanvasElement) {
     const cam = new PerspectiveCamera(scene.camera.verticalFovDegrees, canvas.width / canvas.height, 0.1, 4000)
     cam.up.set(0, 0, 1)
     cam.position.set(x, y, z)
-    cam.lookAt(0, 0, 600 + data[4] / 2)
+    cam.lookAt(0, 0, z + s.distance * Math.sin((scene.camera.pitchDegrees * Math.PI) / 180))
     cam.updateMatrixWorld()
     const matrix = new Matrix4()
       .makeScale(1 / unit, -1 / unit, 1 / unit)

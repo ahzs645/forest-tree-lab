@@ -312,3 +312,26 @@ figcaption {
 #results {
   font-size: 13px;
 }
+
+#routing {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+#routing summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#routeList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#routeList span {
+  background: #e4eee5;
+  padding: 4px 8px;
+  border-radius: 4px;
+}

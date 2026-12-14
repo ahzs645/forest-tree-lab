@@ -23,9 +23,40 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:4310/ and select a British Columbia drawing. Compare the mesh and card, switch from 8 to 16 views, or sweep 24 bearings. **Test depth** compares a flat side view with a single-depth reconstruction at five elevations. Hidden surfaces are unavailable to this test.
+Open http://127.0.0.1:4310/ and select a British Columbia drawing. Compare the mesh and card, switch from 8 to 16 views, or sweep 24 bearings. Use **Test depth** to compare side and elevated captures at five viewing angles.
 
 Run `npm run build` to create a static site in `dist/`. Serve that directory at the HTTP root with `npm run preview`. Stop the dev server first. The build includes whichever optional integrations are present at build time. Generated assets, reports, workers and third-party source checkouts are excluded from Git.
+
+## Compare BC mixed stands
+
+Choose **Tabor Mountain** or **Purden Lake** under **Scene**. Both use a synthetic flat hectare, the same Prince George sun, and an initial camera distance of 110 m. Each profile represents one rank 1 inventory polygon at a sample point. Source heights, age, closure and species percentages come from the 2025 BC Vegetation Resources Inventory, projected to 31 December 2025. See [data attribution](NOTICE.md).
+
+| Site and VRI feature | BEC variant | Drawing weights (%) | Recorded stems/ha | Near trial |
+| --- | --- | --- | ---: | ---: |
+| Tabor Mountain 17419194 | SBSwk1 | Interior Douglas-fir 40, interior spruce 25, subalpine fir 15, paper birch 10, trembling aspen 10 | 1,351 | 1,351 |
+| Purden Lake 15934143 | ICHwk4 | Interior spruce 35, interior Douglas-fir 30, western hemlock 25, paper birch 10 | 1,647 | 1,504 |
+
+Species shares approximate the drawing mix. They describe basal area here, so they cannot determine exact stem counts by species. Locations, height variation and crown widths are simulated. Secondary heights use the second recorded value where available. The remaining species use the leading height.
+
+- **Adaptive density** increases the fixed 588 stems from 220 m to 120 m of camera distance to the plot centre. The upper limit is the smaller of the inventory total and 1,504. Existing positions, species and heights stay fixed. Widths change with stem count to approximate the same canopy closure. Each stem's expansion factor preserves the inventory total. Releasing the distance slider reloads a worker scene. Use these static trials to assess appearance and workload. Streaming and transitions need separate testing.
+- **Crown competition** tests live crown height at the selected density. Each stem starts with its species' drawing. A neighbour within 6 m adds pressure in proportion to its relative height and inverse distance. The plot wraps at the edges. Above-average pressure raises the crown base by up to 30% of the crown length. Below-average pressure lowers it by up to 30% of the clear bole. These are experimental limits. The trial leaves stem width, position and height unchanged. It uses the near population to keep competition stable as the camera moves.
+- The native comparison uses a fixed eight-view reference against the selected density and view count. When competition is on, the reference keeps the same density and original crowns. The worker comparison uses the same inventory in both panes. Use **Pin right as reference** for a fixed worker baseline. The native pane restores one checked bank model per species when installed, or generates the corresponding drawings locally. The **Shared geometry** switch applies a single model to everything and is only available outside mixed scenes.
+- Expand **species substitutions** for actual stem counts and the full 17-species compatibility check. **Export run** records the source profile, native bank rows when used, and requested and sent species in `stats.routes`. The report measures label changes at the protocol boundary. Workers can still choose different meshes or simplified shapes. **Scene** exports the original inventory.
+
+With the server running, repeat the first command for each of `native`, `worldgen`, `nanite` and `smartimposter`. Optionally append a site and density, for example `tabor adaptive`. The separate cedar check verifies the labels in a posted 495-tree stand without waiting for a rendered worker frame.
+
+```sh
+npm run probe:stands -- native
+npm run probe:stands -- worldgen cedar
+```
+
+The probes save scene files, reports and measured PNGs in `artifacts/stands/`. They assert the current worker capabilities, stem counts, frame content and a changed image between densities. The native adaptive checks also export both sets of crowns. Actual browser screenshots of a worker canvas can miss a frame, so use its exported PNG.
+
+## Compare multi-elevation cards
+
+Select one drawing and **Test depth**. The lab bakes 58 × 192 pixel orthographic cards at 0°, 25° and 55° elevation. Each test compares coverage against a direct mesh bake at 15°, 30°, 45°, 60° or 75° at a fixed +X bearing. Scores are silhouette intersection over union at 45% alpha. Compare a flat or depth-warped side view, a flat or depth-warped nearest capture, and the depth-warped capture immediately below the target elevation. Elevated captures widen the depth range to ±0.6 tree heights. A single surface cannot reveal hidden branches.
+
+Run `npm run bank` then `npm run probe:depth` to score every verified model, or pass an existing bank directory after `--`. See `artifacts/depth-bank.json` for individual samples and means. The three captures triple uncompressed card storage at the same bearing count and resolution. This CPU trial measures silhouettes only. It omits colour, motion and GPU cost.
 
 ## Add renderer workers
 
